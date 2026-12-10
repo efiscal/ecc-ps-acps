@@ -1,7 +1,7 @@
 # =============================================================================
-#  !!! SECURITY RULE FOR DEVELOPERS AND AI AGENTS: DOCKER PORTS ONLY ON 127.0.0.170 !!!
+#  !!! SECURITY RULE FOR DEVELOPERS AND AI AGENTS: DOCKER PORTS ONLY ON 127.0.0.1 !!!
 # =============================================================================
-#  Every port in this file is published on 127.0.0.170, this project's own
+#  Every port in this file is published on 127.0.0.1, this project's own
 #  loopback address: one address per project, so several projects can run
 #  side by side on one machine without port conflicts.
 #
@@ -14,16 +14,16 @@
 #  scanners.
 #
 #      ports:
-#        - "127.0.0.170:8443:443"   # right: only this machine
+#        - "127.0.0.1:8443:443"   # right: only this machine
 #        - "8443:443"               # FORBIDDEN: the whole network
 #
 #  - Inside the container the app may listen on 0.0.0.0: this rule is about the
 #    HOST side of `ports:` (and about apps run with `network_mode: host`).
 #  - Another device needs it (a phone, a colleague)? Use `ssh -L`, Teleport or
 #    `adb reverse`, never 0.0.0.0. The same goes for `docker run -p`.
-#  - macOS: run `sudo ifconfig lo0 alias 127.0.0.170 up` once after each boot.
+#  - macOS: run `sudo ifconfig lo0 alias 127.0.0.1 up` once after each boot.
 #  - AI AGENTS: never change an address to 0.0.0.0, never drop it and never
-#    widen it to "fix" a connection; point the client at 127.0.0.170. Stop and ask
+#    widen it to "fix" a connection; point the client at 127.0.0.1. Stop and ask
 #    the owner before any other address. A change that opens a port is refused.
 # =============================================================================
 name: "ecc-sp"

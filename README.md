@@ -212,8 +212,8 @@ Pentru mai multe detalii, vă rugăm să citiți **manualul oficial de instalare
 
 ## Local Docker ports: 127.0.0.170 only (security)
 
-`docker compose` publishes this project only on **127.0.0.170**, its own loopback address, so it can run next to
-other projects on the same machine: open https://127.0.0.170:8443. **Never publish a port on 0.0.0.0** (a bare `"8443:443"`
+`docker compose` publishes this project only on **127.0.0.1**, its own loopback address, so it can run next to
+other projects on the same machine: open https://127.0.0.1:8443. **Never publish a port on 0.0.0.0** (a bare `"8443:443"`
 does that): it opens the service to every network the machine is on, and Docker bypasses the firewall.
-The rule is at the top of `docker-compose.yml`. On macOS, run `sudo ifconfig lo0 alias 127.0.0.170 up` once after
+The rule is at the top of `docker-compose.yml`. On macOS, run `sudo ifconfig lo0 alias 127.0.0.1 up` once after
 each boot. After pulling this change, run `docker compose up -d` to move running containers.
