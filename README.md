@@ -104,6 +104,7 @@ Aflându-vă în cadrul folderului clonat, puteți executa următoarele comenzi:
 | Distrugere completă ECC + volume cu informații | `./bin/destroy-data.sh` |
 | Backup ECC (date + configurație)               | `./bin/backup.sh`       |
 | Restaurare ECC dintr-un backup                 | `./bin/restore.sh`      |
+| Diagnostic: de ce nu pornește ECC              | `sudo ./bin/diag.sh`    |
 | Generare checksum SHA-256                      | `./checksum.sh`         |
 | Creare arhivă ECC                              | `./archive.sh`          |
 
@@ -206,7 +207,30 @@ Pentru lista completă de opțiuni:
 ./bin/restore.sh --help
 ```
 
-### 10. Informații suplimentare
+### 10. Diagnostic: de ce nu pornește ECC
+
+Dacă ECC nu pornește (`core-prepare` stă pe «Waiting» sau repornește întruna, iar serviciile rămân «Created»), rulați din folderul proiectului:
+
+```sh
+git pull
+sudo ./bin/diag.sh
+```
+
+Scriptul descarcă instrumentul `ecc-diag` din registry-ul din `.env` (`REGISTRY_DOMAIN`), îl copiază în `/usr/local/bin/ecc-diag` și verifică ECC-ul pornit pe acest server: containerele, `core-prepare`, Redis, baza de date, discul, memoria, ceasul și rețeaua. La final afișează verdictul: de ce stă `core-prepare` și ce trebuie făcut.
+
+> Instrumentul doar citește: nu pornește, nu oprește și nu modifică nimic din ECC.
+
+| Acțiune                                                         | Comandă                        |
+| --------------------------------------------------------------- | ------------------------------ |
+| Verificare și verdict (câteva secunde)                          | `sudo ./bin/diag.sh`           |
+| Urmărirea pornirii, live, până la final (Ctrl+C oprește doar urmărirea) | `sudo ./bin/diag.sh watch`     |
+| Raport complet pentru suport, într-un fișier                    | `sudo ./bin/diag.sh report`    |
+| Fără descărcare, cu instrumentul deja instalat                  | `sudo ./bin/diag.sh --no-pull` |
+| Ajutor (nu descarcă și nu modifică nimic)                       | `./bin/diag.sh help`           |
+
+Raportul (`ecc-diag-<server>-<data>.txt`, în folderul în care rulați comanda) nu conține parole; trimiteți-l la support@fiscalpartner.md.
+
+### 11. Informații suplimentare
 
 Pentru mai multe detalii, vă rugăm să citiți **manualul oficial de instalare** care v-a fost transmis de Fiscal Partner.
 
