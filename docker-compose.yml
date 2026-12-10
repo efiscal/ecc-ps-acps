@@ -142,7 +142,7 @@ services:
     restart: "always"
     image: "${REGISTRY_DOMAIN}/${PROXY_VERSION}"
     ports:
-      - "127.0.0.170:8443:443"
+      - "8443:443"
     logging:
       options:
         max-size: "10m"
