@@ -82,7 +82,7 @@ apt update && apt install git zip jq -y
 Clonați proiectul de pe GitHub sau îl puteți descărca accesând același link prin Browser:
 
 ```sh
-git clone --depth 1 -b v1.1 https://github.com/efiscal/servicii-si-produse.git ecc-sp
+git clone --depth 1 -b v1.2 https://github.com/efiscal/servicii-si-produse.git ecc-sp
 ```
 
 ### 6. Accesare folder
