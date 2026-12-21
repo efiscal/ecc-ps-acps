@@ -82,7 +82,7 @@ apt update && apt install git zip jq -y
 Clonați proiectul de pe GitHub sau îl puteți descărca accesând același link prin Browser:
 
 ```sh
-git clone --depth 1 -b v1.2 https://github.com/efiscal/servicii-si-produse.git ecc-sp
+git clone --depth 1 -b v1.2 https://github.com/efiscal/ecc-ps-acps.git ecc-sp
 ```
 
 ### 6. Accesare folder
@@ -104,6 +104,9 @@ Aflându-vă în cadrul folderului clonat, puteți executa următoarele comenzi:
 | Distrugere completă ECC + volume cu informații | `./bin/destroy-data.sh` |
 | Backup ECC (date + configurație)               | `./bin/backup.sh`       |
 | Restaurare ECC dintr-un backup                 | `./bin/restore.sh`      |
+| Verificare actualizări (nu schimbă nimic)      | `sudo ./bin/update.sh`  |
+| Actualizare ECC (backup, mentenanță, rollback) | `sudo ./bin/update.sh apply` |
+| Actualizarea doar a acestui pachet (GitHub)    | `./bin/git-update.sh`   |
 | Diagnostic: de ce nu pornește ECC              | `sudo ./bin/diag.sh`    |
 | Generare checksum SHA-256                      | `./checksum.sh`         |
 | Creare arhivă ECC                              | `./archive.sh`          |
@@ -120,7 +123,7 @@ https://127.0.0.170:8443
 
 Scripturile `./bin/backup.sh` și `./bin/restore.sh` salvează și restaurează volumele Docker cu datele sistemului (`app` și `db`), împreună cu configurația (`docker-compose.yml`, `.env` și folderul `docker/`).
 
-> **Atenție:** ECC este oprit pe durata backup-ului și a restaurării volumelor, pentru ca baza de date să fie salvată într-o stare consistentă, și este repornit automat la final. Planificați aceste operațiuni în afara orelor de lucru.
+> **Atenție:** ECC este oprit pe durata backup-ului și a restaurării volumelor, pentru ca baza de date să fie salvată într-o stare consistentă, și este repornit automat la final. Înainte de oprire, ECC intră în **mentenanță**: cererile noi primesc răspunsul 503 („reveniți mai târziu”), iar serviciile de fundal (bonurile către SFS, SMS, e-mail) termină ce au în lucru, ca nimic să nu fie întrerupt la jumătate. După pornire, ECC iese din mentenanță doar după ce serviciile lui au trecut verificările. Planificați aceste operațiuni în afara orelor de lucru.
 
 Scripturile folosesc imaginea Docker `alpine`, care este descărcată automat de pe Docker Hub la prima rulare.
 
@@ -146,8 +149,9 @@ Ce face scriptul:
 
 1. Verifică dacă există suficient spațiu liber pe disc. Dacă nu există, se oprește **înainte** de a opri ECC.
 2. Salvează configurația curentă: `docker-compose.yml`, `.env`, folderul `docker/` și versiunile imaginilor care rulează.
-3. Oprește ECC, arhivează volumele `app` și `db` în fișiere `.tar.gz` și verifică integritatea fiecărei arhive.
-4. Pornește din nou ECC. Dacă apare o eroare după oprire, încearcă să îl repornească automat.
+3. Pune ECC în mentenanță și așteaptă ca serviciile de fundal să termine ce au în lucru.
+4. Oprește ECC, arhivează volumele `app` și `db` în fișiere `.tar.gz` și verifică integritatea fiecărei arhive.
+5. Pornește din nou ECC, încă în mentenanță, îl verifică, apoi îl scoate din mentenanță. Dacă apare o eroare după oprire, încearcă să îl repornească automat.
 
 Fiecare backup este salvat într-un subfolder separat, denumit după data și ora la care a fost făcut (`AAAALLZZ-HHMMSS`):
 
@@ -161,8 +165,12 @@ backups/
         ├── .env
         ├── docker/
         ├── containers-20261009-143000.json
-        └── compose-config-20261009-143000.json
+        ├── compose-config-20261009-143000.json
+        ├── ecc-info.env
+        └── images.tsv
 ```
+
+`ecc-info.env` păstrează versiunea ECC care a făcut backup-ul, iar `images.tsv` imaginea fiecărui serviciu: restaurarea le compară cu versiunea instalată acum.
 
 Backup-urile vechi nu sunt șterse automat. Eliminați manual subfolderele de care nu mai aveți nevoie.
 
@@ -186,16 +194,18 @@ Fără argumente, scriptul afișează backup-urile disponibile (cel mai recent p
 
 Restaurarea este interactivă:
 
-1. Scriptul propune un backup al stării curente înainte de restaurare (implicit **DA**, apăsați `Enter`). Vă recomandăm să îl acceptați: dacă ați ales un backup greșit, puteți reveni la starea anterioară.
-2. Scriptul cere confirmare separat pentru fiecare element: volumul `app`, volumul `db`, `docker-compose.yml`, `.env` și folderul `docker/`. Implicit răspunsul este **NU**; tastați `y` pentru a restaura elementul respectiv.
-3. Arhivele selectate sunt verificate înainte de orice modificare. Dacă o arhivă este coruptă, restaurarea se oprește fără a modifica nimic.
-4. Pentru volume: ECC este oprit, conținutul volumului este **înlocuit complet** cu cel din backup, apoi ECC este repornit.
+1. Scriptul cere confirmare separat pentru fiecare element: volumul `app`, volumul `db`, `docker-compose.yml`, `.env` și folderul `docker/`. Implicit răspunsul este **NU**; tastați `y` pentru a restaura elementul respectiv.
+2. Arhivele selectate sunt verificate înainte de orice modificare. Dacă o arhivă este coruptă, restaurarea se oprește fără a modifica nimic. Dacă backup-ul a fost făcut de o versiune ECC mai nouă decât cea instalată, scriptul vă avertizează și cere confirmare.
+3. Scriptul propune un backup al stării curente înainte de restaurare (implicit **DA**, apăsați `Enter`). Vă recomandăm să îl acceptați: dacă ați ales un backup greșit, puteți reveni la starea anterioară.
+4. Pentru volume: ECC intră în mentenanță și este oprit, conținutul volumului este **înlocuit complet** cu cel din backup, apoi ECC este pornit în mentenanță, verificat și scos din mentenanță. ECC rămâne în mentenanță de la backup-ul de siguranță până la final, așa că nu se pierde nicio cerere între ele.
 5. Pentru fișierele de configurare: versiunea curentă este păstrată alături, cu sufixul `.bak-<backup>` (de exemplu `.env.bak-20261009-143000`), înainte de a fi suprascrisă.
 
-Dacă ați restaurat fișiere de configurare, containerele care rulează folosesc încă vechea configurație. Aplicați configurația restaurată cu:
+Toate întrebările sunt puse înainte de prima modificare.
+
+Dacă ați restaurat fișiere de configurare, containerele care rulează folosesc încă vechea configurație. Aplicați configurația restaurată în siguranță (backup, mentenanță, verificări, rollback la eroare) cu:
 
 ```sh
-docker compose up -d
+sudo ./bin/update.sh apply
 ```
 
 > Această comandă poate recrea containerele cu versiunile de imagini din configurația restaurată.
@@ -230,7 +240,59 @@ Scriptul descarcă instrumentul `ecc-diag` din registry-ul din `.env` (`REGISTRY
 
 Raportul (`ecc-diag-<server>-<data>.txt`, în folderul în care rulați comanda) nu conține parole; trimiteți-l la support@fiscalpartner.md.
 
-### 11. Informații suplimentare
+### 11. Actualizarea ECC
+
+Prima dată, dacă folderul nu are încă `bin/update.sh`, aduceți scripturile noi cu:
+
+```sh
+git pull
+```
+
+Apoi, din folderul proiectului:
+
+```sh
+sudo ./bin/update.sh
+```
+
+Fără alte argumente, scriptul **doar verifică** și nu schimbă nimic: arată versiunea ECC care rulează și ultima disponibilă în registry, fiecare imagine (`proxy`, `db`, `kv`), dacă pachetul de pe GitHub are ceva nou, starea serviciilor, mentenanța, ultimul backup și spațiul liber. La final spune dacă există o actualizare.
+
+Actualizarea propriu-zisă:
+
+```sh
+sudo ./bin/update.sh apply
+```
+
+Ce face, în ordine:
+
+1. Salvează starea de acum (configurația și imaginea fiecărui serviciu) în `.ecc-update/updates/<data-ora>/` și păstrează imaginile care rulează, pentru o eventuală revenire.
+2. Dacă pachetul de pe GitHub are ceva nou, vi-l arată și îl aduce (`./bin/git-update.sh`), apoi continuă cu versiunea nouă a scripturilor.
+3. Descarcă imaginile noi cât timp ECC încă rulează. Dacă nu s-a schimbat nimic, se oprește aici, fără să oprească ECC.
+4. Vă arată ce se schimbă (de exemplu `ECC 1.2.59 → 1.2.71`) și vă propune un backup (implicit **DA**).
+5. Face backup-ul: ECC intră în mentenanță, serviciile de fundal termină ce au în lucru, ECC este oprit, volumele sunt arhivate și verificate.
+6. Pornește versiunea nouă în mentenanță: baza de date, migrarea ei (`core-prepare`), apoi serviciile, și le verifică.
+7. Vă întreabă dacă scoate ECC din mentenanță, apoi verifică din nou: API-ul răspunde, inclusiv prin proxy, și niciun serviciu nu repornește.
+
+Dacă un pas eșuează după oprirea ECC, scriptul lasă ECC în mentenanță, vă arată ce a eșuat și vă propune revenirea la versiunea de dinainte: imaginile vechi, configurația veche și datele din backup. Cât timp ECC a stat în mentenanță de la backup, nu a primit nicio cerere, deci revenirea nu pierde nimic.
+
+| Acțiune                                                       | Comandă                                   |
+| ------------------------------------------------------------- | ----------------------------------------- |
+| Verificare: versiunea de acum și ultima disponibilă           | `sudo ./bin/update.sh`                    |
+| Actualizare cu backup, mentenanță, verificări și rollback     | `sudo ./bin/update.sh apply`              |
+| Actualizare fără întrebări (răspunsurile implicite)           | `sudo ./bin/update.sh apply --yes`        |
+| Revenire la starea de dinainte de ultima actualizare          | `sudo ./bin/update.sh rollback`           |
+| Punerea ECC în mentenanță / scoaterea din mentenanță          | `sudo ./bin/update.sh maintenance on` / `off` |
+| Starea mentenanței                                            | `sudo ./bin/update.sh maintenance status` |
+| Ultimele operații (backup, restaurare, actualizare)           | `./bin/update.sh history`                 |
+| Ajutor și toate opțiunile                                     | `./bin/update.sh help`                    |
+
+Câteva lucruri bune de știut:
+
+- La `rollback`, datele din backup sunt restaurate doar dacă răspundeți **DA**. După o actualizare reușită, ECC a primit între timp cereri noi, pe care restaurarea le-ar pierde, așa că implicit răspunsul este **NU**.
+- Pentru revenire sunt păstrate imaginile ultimelor 3 actualizări. Backup-urile nu sunt șterse niciodată automat.
+- `./bin/git-update.sh` actualizează doar acest pachet (scripturile, `docker-compose.yml`, `.env`, `docker/`) și păstrează modificările făcute local. Cheile din `.env` schimbate de dvs. rămân ale dvs.; dacă aceeași cheie sau aceleași linii au fost schimbate și pe GitHub, vă întreabă. `./bin/git-update.sh --check` doar arată ce e nou.
+- Fiecare operație se notează în `.ecc-update/history.log`.
+
+### 12. Informații suplimentare
 
 Pentru mai multe detalii, vă rugăm să citiți **manualul oficial de instalare** care v-a fost transmis de Fiscal Partner.
 
