@@ -116,7 +116,7 @@ Aflându-vă în cadrul folderului clonat, puteți executa următoarele comenzi:
 După lansarea sistemului pentru prima dată folosind `./bin/start.sh`, este nevoie de instalat licența care v-a fost emisă de către **Fiscal Partner**. Aveți licența pe disk-ul local, apoi încărcați-o prin Browser:
 
 ```text
-https://127.0.0.170:8443
+https://127.0.0.1:8443
 ```
 
 ### 9. Backup și restaurare
@@ -238,7 +238,9 @@ Scriptul descarcă instrumentul `ecc-diag` din registry-ul din `.env` (`REGISTRY
 | Fără descărcare, cu instrumentul deja instalat                  | `sudo ./bin/diag.sh --no-pull` |
 | Ajutor (nu descarcă și nu modifică nimic)                       | `./bin/diag.sh help`           |
 
-Raportul (`ecc-diag-<server>-<data>.txt`, în folderul în care rulați comanda) nu conține parole; trimiteți-l la support@fiscalpartner.md.
+Tot ce afișează `diag.sh` se salvează și într-un fișier, `/tmp/ecc-diag-<server>-<data-ora>.log`, ca să îl puteți deschide și copia după nevoie (de exemplu `less /tmp/ecc-diag-…log`, cu `sudo` dacă e nevoie). Calea exactă apare la final.
+
+Raportul (`ecc-diag-<server>-<data>.txt`, în folderul în care rulați comanda) și fișierul din `/tmp` nu conțin parole; trimiteți-le la support@fiscalpartner.md.
 
 ### 11. Actualizarea ECC
 
@@ -266,19 +268,30 @@ Ce face, în ordine:
 
 1. Salvează starea de acum (configurația și imaginea fiecărui serviciu) în `.ecc-update/updates/<data-ora>/` și păstrează imaginile care rulează, pentru o eventuală revenire.
 2. Dacă pachetul de pe GitHub are ceva nou, vi-l arată și îl aduce (`./bin/git-update.sh`), apoi continuă cu versiunea nouă a scripturilor.
-3. Descarcă imaginile noi cât timp ECC încă rulează. Dacă nu s-a schimbat nimic, se oprește aici, fără să oprească ECC.
-4. Vă arată ce se schimbă (de exemplu `ECC 1.2.59 → 1.2.71`) și vă propune un backup (implicit **DA**).
-5. Face backup-ul: ECC intră în mentenanță, serviciile de fundal termină ce au în lucru, ECC este oprit, volumele sunt arhivate și verificate.
-6. Pornește versiunea nouă în mentenanță: baza de date, migrarea ei (`core-prepare`), apoi serviciile, și le verifică.
-7. Vă întreabă dacă scoate ECC din mentenanță, apoi verifică din nou: API-ul răspunde, inclusiv prin proxy, și niciun serviciu nu repornește.
+3. Alege versiunea ECC (vedeți mai jos, «Linia ECC»): implicit rămâne în linia de acum; la o linie nouă vă întreabă.
+4. Descarcă imaginile noi cât timp ECC încă rulează. Dacă nu s-a schimbat nimic, se oprește aici, fără să oprească ECC.
+5. Vă arată ce se schimbă (de exemplu `ECC 1.2.59 → 1.2.71`) și vă propune un backup (implicit **DA**).
+6. Face backup-ul: ECC intră în mentenanță, serviciile de fundal termină ce au în lucru, ECC este oprit, volumele sunt arhivate și verificate.
+7. Pornește versiunea nouă în mentenanță: baza de date, migrarea ei (`core-prepare`), apoi serviciile, și le verifică.
+8. Vă întreabă dacă scoate ECC din mentenanță, apoi verifică din nou: API-ul răspunde, inclusiv prin proxy, și niciun serviciu nu repornește.
 
 Dacă un pas eșuează după oprirea ECC, scriptul lasă ECC în mentenanță, vă arată ce a eșuat și vă propune revenirea la versiunea de dinainte: imaginile vechi, configurația veche și datele din backup. Cât timp ECC a stat în mentenanță de la backup, nu a primit nicio cerere, deci revenirea nu pierde nimic.
+
+#### Linia ECC: v1.1, v1.2, ...
+
+Versiunea pe care o rulează ECC este eticheta din `.env`, de exemplu `CORE_VERSION=efiscal/md/sp:v1.1`. `v1.1` înseamnă linia 1.1: ECC primește versiunile ei noi (1.1.x). O etichetă ca `v1.1.296` fixează o singură versiune.
+
+- `sudo ./bin/update.sh` arată linia de acum, ultima versiune din ea și dacă există o linie nouă.
+- `sudo ./bin/update.sh apply` actualizează implicit **doar în linia de acum** (de exemplu de la 1.1.250 la 1.1.296). Dacă există o linie nouă (de exemplu 1.2), vă întreabă dacă treceți la ea; implicit răspunsul este **NU**. Cu `--yes` linia nu se schimbă niciodată.
+- Pentru a trece direct la o linie nouă: `sudo ./bin/update.sh apply --to v1.2`.
+- Trecerea la o linie nouă migrează baza de date; înapoi se poate reveni doar din backup. Backup-ul îl face scriptul înainte, iar la o eroare vă propune revenirea, cu linia de dinainte în `.env`.
 
 | Acțiune                                                       | Comandă                                   |
 | ------------------------------------------------------------- | ----------------------------------------- |
 | Verificare: versiunea de acum și ultima disponibilă           | `sudo ./bin/update.sh`                    |
 | Actualizare cu backup, mentenanță, verificări și rollback     | `sudo ./bin/update.sh apply`              |
 | Actualizare fără întrebări (răspunsurile implicite)           | `sudo ./bin/update.sh apply --yes`        |
+| Trecerea la linia nouă, de exemplu 1.2                        | `sudo ./bin/update.sh apply --to v1.2`    |
 | Revenire la starea de dinainte de ultima actualizare          | `sudo ./bin/update.sh rollback`           |
 | Punerea ECC în mentenanță / scoaterea din mentenanță          | `sudo ./bin/update.sh maintenance on` / `off` |
 | Starea mentenanței                                            | `sudo ./bin/update.sh maintenance status` |
@@ -296,7 +309,7 @@ Câteva lucruri bune de știut:
 
 Pentru mai multe detalii, vă rugăm să citiți **manualul oficial de instalare** care v-a fost transmis de Fiscal Partner.
 
-## Local Docker ports: 127.0.0.170 only (security)
+## Local Docker ports: 127.0.0.1 only (security)
 
 `docker compose` publishes this project only on **127.0.0.1**, its own loopback address, so it can run next to
 other projects on the same machine: open https://127.0.0.1:8443. **Never publish a port on 0.0.0.0** (a bare `"8443:443"`

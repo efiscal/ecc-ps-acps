@@ -269,10 +269,21 @@ ecc_run() {
     timeout 120 docker compose run --rm --no-deps -T "$PREPARE_SVC" ecc "$@" </dev/null
 }
 
+# Whether this ECC knows `ecc maintenance:on|off` (every v1.2 release, not v1.1), from `ecc help`
+# (quick, needs nothing): an unknown command may wait on Redis until the time limit. Asked once
+# per image; stack_start_in_maintenance forgets the answer, the image may have changed.
+_ECC_MAINT_CMD=""
+ecc_has_maint_cmd() {
+    if [ -z "$_ECC_MAINT_CMD" ]; then
+        if ecc_run help 2>/dev/null | grep -q 'maintenance:on'; then _ECC_MAINT_CMD=1; else _ECC_MAINT_CMD=0; fi
+    fi
+    [ "$_ECC_MAINT_CMD" = 1 ]
+}
+
 # Maintenance on. Returns 0 when it is on, or when Redis does not run (then nothing of the ECC can
 # serve a request either).
 maint_on() {
-    local out
+    local out=""
     if ! ctr_running "$KV_SVC"; then
         info "Redis (${KV_SVC}) nu rulează: ECC nu poate primi cereri, mentenanța nu mai este necesară."
         return 0
@@ -281,10 +292,12 @@ maint_on() {
         ok "ECC este deja în mentenanță."
         return 0
     fi
-    out=$(ecc_run maintenance:on 2>&1) || true
-    if [ "$(maint_state)" = on ]; then
-        ok "ECC a intrat în mentenanță (ecc maintenance:on): cererile noi primesc 503."
-        return 0
+    if ecc_has_maint_cmd; then
+        out=$(ecc_run maintenance:on 2>&1) || true
+        if [ "$(maint_state)" = on ]; then
+            ok "ECC a intrat în mentenanță (ecc maintenance:on): cererile noi primesc 503."
+            return 0
+        fi
     fi
     # An ECC without the command (older than v1.2): the same key, written directly.
     kv_cli SET "$(maint_key)" true >/dev/null || true
@@ -306,7 +319,7 @@ maint_off() {
         warn "core-prepare rulează (migrarea bazei de date): mentenanța se încheie singură când termină."
         return 1
     fi
-    ecc_run maintenance:off >/dev/null 2>&1 || true
+    if ecc_has_maint_cmd; then ecc_run maintenance:off >/dev/null 2>&1 || true; fi
     if [ "$(maint_state)" != off ]; then
         kv_cli DEL "$(maint_key)" >/dev/null || true
         kv_cli PUBLISH "${REDIS_PREFIX:+$REDIS_PREFIX:}maintenance_mode" true >/dev/null || true
@@ -487,6 +500,7 @@ _unstable() {
 # in maintenance as far as it got.
 stack_start_in_maintenance() {
     local mode=$1 s counts unstable code t0
+    _ECC_MAINT_CMD="" # the image may be another version now
 
     info "Pornesc Redis (${KV_SVC}) și baza de date (${DB_SVC})..."
     if ! _start_svcs "$mode" "$KV_SVC" "$DB_SVC"; then
