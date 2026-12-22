@@ -55,7 +55,10 @@ Opțiuni:
   --no-pull      nu descarcă nimic; rulează ecc-diag deja instalat
   celelalte merg la ecc-diag: --offline, --json, -o FIȘIER, -p PROIECT, -v ...
 
-Raportul nu conține parole; trimiteți-l la support@fiscalpartner.md.
+Tot ce afișează diagnosticul se salvează și într-un fișier, de deschis și copiat după nevoie:
+  /tmp/ecc-diag-<server>-<data-ora>.log   (calea apare la final; ECC_DIAG_LOG=0 nu îl scrie)
+
+Raportul și fișierul nu conțin parole; trimiteți-le la support@fiscalpartner.md.
 Coduri de ieșire: 0 totul în regulă, 1 atenționări, 2 probleme, 3 Docker sau ECC-ul nu a fost
 găsit (sau ecc-diag nu a putut fi descărcat), 64 argumente greșite.
 EOF
@@ -170,4 +173,44 @@ fi
 cleanup
 trap - EXIT INT TERM
 printf '\n' >&2
-exec "$BIN" "${args[@]}"
+
+# The diagnosis also goes to a file in /tmp, to open and copy later (for support, a ticket). With a
+# terminal, `script` keeps the colours on the screen and the file gets the text without them;
+# otherwise `tee`. ECC_DIAG_LOG=0 leaves the file out.
+LOG=""
+if [ "${ECC_DIAG_LOG:-1}" != 0 ]; then
+    LOG="/tmp/ecc-diag-$(hostname -s 2>/dev/null || echo server)-$(date +%Y%m%d-%H%M%S).log"
+    (umask 022 && : >"$LOG") 2>/dev/null || LOG=""
+fi
+if [ -z "$LOG" ]; then
+    exec "$BIN" "${args[@]}"
+fi
+json=0
+for a in "${args[@]}"; do [ "$a" = --json ] && json=1; done
+rc=0
+# Ctrl+C (the end of `watch`) stops ecc-diag, not this script: the file is still finished.
+trap ':' INT
+set +e
+if [ -t 1 ] && [ "$json" = 0 ] && command -v script >/dev/null 2>&1; then
+    SHELL=/bin/bash script -q -e -c "$(printf '%q ' "$BIN" "${args[@]}")" "$LOG.raw"
+    rc=$?
+    # Without the colour codes, the terminal's \r and NUL, and the lines `script` adds itself.
+    # (the terminal echoes a NUL as the two characters ^@ at the start of a line)
+    sed -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' -e 's/\r$//' -e 's/^\^@//' -e '/^Script \(started\|done\) on /d' \
+        "$LOG.raw" 2>/dev/null | tr -d '\000' >"$LOG"
+    rm -f "$LOG.raw"
+elif [ "$json" = 1 ]; then
+    "$BIN" "${args[@]}" | tee -i "$LOG"
+    rc=${PIPESTATUS[0]}
+else
+    "$BIN" "${args[@]}" 2>&1 | tee -i "$LOG"
+    rc=${PIPESTATUS[0]}
+fi
+set -e
+trap - INT
+if [ -s "$LOG" ]; then
+    say "diagnosticul este salvat și în ${LOG} (de deschis: less ${LOG}; cu sudo dacă e nevoie)"
+else
+    rm -f "$LOG"
+fi
+exit "$rc"

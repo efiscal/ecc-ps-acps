@@ -68,8 +68,15 @@ Comenzi:
   history [N]           ultimele N operații (implicit 20)
   help                  acest mesaj
 
+Versiunea ECC (eticheta CORE_VERSION din .env, de exemplu efiscal/md/sp:v1.1):
+  apply actualizează implicit doar în linia de acum (v1.1 → ultima v1.1.x). Când în
+  registry există o linie nouă (v1.2), apply întreabă dacă treceți la ea (implicit NU;
+  --yes nu schimbă linia). Trecerea migrează baza de date: înapoi doar din backup.
+
 Opțiuni:
   -y, --yes             fără întrebări: se ia răspunsul implicit la fiecare
+  --to vX.Y             apply trece ECC la linia vX.Y (sau la versiunea fixă vX.Y.Z) fără să
+                        mai întrebe de linie, de exemplu: sudo ./bin/update.sh apply --to v1.2
   --no-backup           apply fără backup (nerecomandat: la o eroare datele nu pot fi restaurate)
   -d, --dir FOLDER      unde sunt backup-urile (implicit ./backups sau variabila BACKUP_DIR)
   --keep-maintenance    apply lasă ECC în mentenanță la final (ieșire: maintenance off)
@@ -91,6 +98,7 @@ POS=()
 NO_BACKUP=0
 KEEP_MAINT=0
 SKIP_GIT=0
+TO_TAG=""
 BACKUP_DIR="${BACKUP_DIR:-backups}"
 
 if [ $# -gt 0 ]; then
@@ -127,6 +135,17 @@ while [ $# -gt 0 ]; do
             ;;
         --keep-maintenance) KEEP_MAINT=1 ;;
         --skip-git) SKIP_GIT=1 ;;
+        --to | --to=*)
+            if [ "$1" = --to ]; then
+                [ -n "${2:-}" ] || die "--to cere o versiune, de exemplu --to v1.2" 64
+                TO_TAG=$2
+                shift
+            else
+                TO_TAG=${1#--to=}
+            fi
+            TO_TAG="v${TO_TAG#v}"
+            [[ "$TO_TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "--to ${TO_TAG}: versiunea se scrie vX.Y (o linie) sau vX.Y.Z (o versiune fixă)." 64
+            ;;
         --no-color)
             export NO_COLOR=1
             ecc_ui_init
@@ -405,30 +424,56 @@ check_images() {
     check_lines
 }
 
-# The ECC's line (v1.2): its newest release, a pinned version behind it, newer lines.
-check_lines() {
-    local tag line pin latest newer
+# a < b as versions (1.1.296 < 1.2.71)
+version_lt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]; }
+
+# The ECC's line, from the tag of its image (CORE_VERSION in .env: v1.1 follows the line, v1.1.296
+# is a fixed version) and the tags in the registry:
+#   CUR_TAG v1.1, CUR_LINE 1.1, CUR_PIN 1.1.296 or empty, LINE_LATEST the newest 1.1.x,
+#   NEXT_LINE the closest newer line with its own tag (1.2) and NEXT_LATEST its newest release,
+#   NEWER_LINES every newer line (v1.2 v1.3), CORE_REPO efiscal/md/sp.
+# Returns 1 when the tag is not a version or the registry's list cannot be read ($TMPD/tags).
+line_info() {
+    CUR_TAG="" CUR_LINE="" CUR_PIN="" LINE_LATEST="" NEXT_LINE="" NEXT_LATEST="" NEWER_LINES=""
     parse_ref "$CORE_IMAGE"
-    tag=$REG_TAG
-    [[ "$tag" =~ ^v([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]] || return 0
-    line="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
-    pin="${BASH_REMATCH[4]:+${line}.${BASH_REMATCH[4]}}"
-    if ! reg_tags >"$TMPD/tags" 2>/dev/null; then
-        info "Lista versiunilor din registry nu poate fi citită ($(reg_why))."
+    CORE_REPO=$REG_REPO
+    CUR_TAG=$REG_TAG
+    [[ "$CUR_TAG" =~ ^v([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]] || return 1
+    CUR_LINE="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+    CUR_PIN="${BASH_REMATCH[4]:+${CUR_LINE}.${BASH_REMATCH[4]}}"
+    reg_tags >"$TMPD/tags" 2>/dev/null || return 1
+    LINE_LATEST=$(sed -n "s/^v\(${CUR_LINE//./\\.}\.[0-9][0-9]*\)$/\1/p" "$TMPD/tags" | sort -V | tail -n 1)
+    NEWER_LINES=$(sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' "$TMPD/tags" | sort -V | awk -v c="$CUR_LINE" '
+        function key(v,  a) { split(v, a, "."); return a[1] * 100000 + a[2] }
+        key($0) > key(c) { printf "%s ", $0 }')
+    NEWER_LINES=${NEWER_LINES% }
+    NEXT_LINE=${NEWER_LINES%% *}
+    if [ -n "$NEXT_LINE" ]; then
+        NEXT_LATEST=$(sed -n "s/^v\(${NEXT_LINE//./\\.}\.[0-9][0-9]*\)$/\1/p" "$TMPD/tags" | sort -V | tail -n 1)
+    fi
+    return 0
+}
+
+# check: the line, a fixed version behind its line, a newer line (an update that needs a yes).
+check_lines() {
+    if ! line_info; then
+        [ -z "$CUR_LINE" ] || info "Lista versiunilor din registry nu poate fi citită ($(reg_why))."
         return 0
     fi
-    latest=$(sed -n "s/^v\(${line//./\\.}\.[0-9][0-9]*\)$/\1/p" "$TMPD/tags" | sort -V | tail -n 1)
-    newer=$(sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' "$TMPD/tags" | sort -V | awk -v c="$line" '
-        function key(v,  a) { split(v, a, "."); return a[1] * 100000 + a[2] }
-        key($0) > key(c) { printf "v%s ", $0 }')
-    newer=${newer% }
-    if [ -n "$latest" ]; then
-        info "Linia ${line}: ultima versiune publicată este ${latest}."
-        if [ -n "$pin" ] && [ "$(printf '%s\n%s\n' "$pin" "$latest" | sort -V | tail -n 1)" != "$pin" ]; then
-            warn "CORE_VERSION din .env este fixat pe v${pin}. Pentru ${latest}, scrieți în .env CORE_VERSION=${REG_REPO}:v${line}, apoi: sudo ./bin/update.sh apply"
+    if [ -n "$LINE_LATEST" ]; then
+        info "Linia ${CUR_LINE}: ultima versiune publicată este ${LINE_LATEST}."
+        if [ -n "$CUR_PIN" ] && version_lt "$CUR_PIN" "$LINE_LATEST"; then
+            warn "CORE_VERSION din .env este fixat pe v${CUR_PIN}; apply vă propune ${LINE_LATEST}."
+            IMG_UPDATE=1
+            UPD_ITEMS+=("ECC ${CUR_PIN} → ${LINE_LATEST} (versiunea fixată în .env)")
         fi
     fi
-    [ -z "$newer" ] || info "În registry există și linia nouă ${newer}: treceți la ea doar împreună cu Fiscal Partner."
+    if [ -n "$NEXT_LINE" ]; then
+        warn "Există linia nouă ${NEXT_LINE}${NEXT_LATEST:+ (ultima versiune ${NEXT_LATEST})}. Trecerea la ea se face doar cu confirmarea dvs."
+        IMG_UPDATE=1
+        UPD_ITEMS+=("linia nouă ${NEXT_LINE}${NEXT_LATEST:+ (${NEXT_LATEST})}: apply întreabă (implicit NU), sau direct: sudo ./bin/update.sh apply --to v${NEXT_LINE}")
+        [ "$NEWER_LINES" = "$NEXT_LINE" ] || info "Linii noi în registry: ${NEWER_LINES}."
+    fi
 }
 
 check_stack() {
@@ -683,6 +728,78 @@ detect_changes() {
     done
 }
 
+# apply: which tag CORE_VERSION should have. Within the line by default; a newer line only with a
+# yes (ask_no: --yes keeps the line) or with --to. Sets TARGET_TAG, empty to keep the tag.
+TARGET_TAG=""
+choose_target() {
+    local want
+    TARGET_TAG=""
+    if ! line_info; then
+        if [ -n "$TO_TAG" ]; then
+            bad "Nu pot citi versiunile din registry ($(reg_why)): nu pot trece la ${TO_TAG}."
+            return 1
+        fi
+        [ -z "$CUR_LINE" ] || info "Lista versiunilor din registry nu poate fi citită; rămân pe eticheta ${CUR_TAG}."
+        return 0
+    fi
+    info "ECC ${OLD_VERSION:-?}: linia ${CUR_LINE} (CORE_VERSION=${CORE_REPO}:${CUR_TAG} în .env); ultima din linie: ${LINE_LATEST:-?}."
+    if [ -n "$TO_TAG" ]; then
+        if ! grep -qxF -- "$TO_TAG" "$TMPD/tags"; then
+            bad "În registry nu există ${CORE_REPO}:${TO_TAG}."
+            return 1
+        fi
+        want=${TO_TAG#v}
+        # A line older than this one, or a fixed version older than the one running.
+        if { [[ "$want" == *.*.* ]] && [ -n "$OLD_VERSION" ] && version_lt "$want" "$OLD_VERSION"; } ||
+            { [[ "$want" != *.*.* ]] && version_lt "$want" "$CUR_LINE"; }; then
+            bad "${TO_TAG} este mai veche decât ECC de acum (${OLD_VERSION:-$CUR_TAG}): o versiune mai veche nu pornește pe baza de date a uneia mai noi. Pentru înapoi: sudo ./bin/update.sh rollback"
+            return 1
+        fi
+        [ "$TO_TAG" = "$CUR_TAG" ] || TARGET_TAG=$TO_TAG
+        [ -z "$TARGET_TAG" ] || info "Trec ECC la ${TO_TAG} (--to)."
+        return 0
+    fi
+    if [ -n "$NEXT_LINE" ]; then
+        warn "Există linia nouă ${NEXT_LINE}${NEXT_LATEST:+ (ultima versiune ${NEXT_LATEST})}."
+        info "Trecerea la o linie nouă migrează baza de date; înapoi se poate reveni doar din backup (îl face acest script)."
+        if ask_no "Treceți ECC de la linia ${CUR_LINE} la linia ${NEXT_LINE}?"; then
+            # The same style as before: a line follows its releases, a fixed version stays fixed.
+            if [ -n "$CUR_PIN" ] && [ -n "$NEXT_LATEST" ]; then TARGET_TAG="v${NEXT_LATEST}"; else TARGET_TAG="v${NEXT_LINE}"; fi
+            return 0
+        fi
+        info "Rămâne linia ${CUR_LINE}: se actualizează doar în cadrul ei (${CUR_LINE}.x)."
+    fi
+    if [ -n "$CUR_PIN" ] && [ -n "$LINE_LATEST" ] && version_lt "$CUR_PIN" "$LINE_LATEST"; then
+        if ask_yes "CORE_VERSION este fixat pe v${CUR_PIN}. Îl aduc la v${LINE_LATEST}, ultima din linia ${CUR_LINE}?"; then
+            TARGET_TAG="v${LINE_LATEST}"
+        fi
+    fi
+    return 0
+}
+
+# CORE_VERSION=<repository>:<tag> in .env gets the tag NEW; only the tag changes, and the file keeps
+# its owner and mode. The .env from before stays in the update's folder (abort_update puts it back).
+set_core_tag() {
+    local new=$1
+    if ! grep -q '^CORE_VERSION=' .env 2>/dev/null; then
+        bad ".env nu are cheia CORE_VERSION: nu pot schimba versiunea ECC."
+        return 1
+    fi
+    cp -p .env "$UPD_DIR/env-before-tag"
+    sed -E "s#^(CORE_VERSION=[\"']?[^\"'[:space:]]*:)[^\"'[:space:]]+#\1${new}#" .env >"$TMPD/env.new"
+    cat "$TMPD/env.new" >.env
+    if ! ecc_roles_reset || { parse_ref "$CORE_IMAGE" && [ "$REG_TAG" != "$new" ]; }; then
+        cat "$UPD_DIR/env-before-tag" >.env
+        ecc_roles_reset || true
+        bad "Nu am putut scrie ${new} în CORE_VERSION; .env a rămas cum era."
+        return 1
+    fi
+    upd_set TAG_FROM "$CUR_TAG"
+    upd_set TAG_TO "$new"
+    ok "CORE_VERSION=${CORE_REPO}:${new} în .env (era ${CUR_TAG}); fișierul de dinainte: ${UPD_DIR}/env-before-tag"
+    return 0
+}
+
 check_docker_space() {
     local d free
     d=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null) || return 0
@@ -802,6 +919,10 @@ abort_update() {
     HANDLING=1
     PHASE=aborted
     if [ -n "$UPD_DIR" ] && [ -f "$UPD_DIR/images.tsv" ]; then
+        # The version chosen in .env goes back too: nothing of it reached the ECC.
+        if [ -f "$UPD_DIR/env-before-tag" ] && ! cmp -s "$UPD_DIR/env-before-tag" .env; then
+            cat "$UPD_DIR/env-before-tag" >.env && info ".env pus înapoi cum era (CORE_VERSION)."
+        fi
         repoint_running "$UPD_DIR"
         drop_rollback_tags "$TS"
         upd_set STATUS aborted
@@ -947,7 +1068,17 @@ cmd_apply() {
         esac
     fi
 
-    step "3. Imaginile noi (ECC rulează în continuare)"
+    step "3. Versiunea ECC"
+    if ! choose_target; then
+        abort_update "versiunea cerută nu poate fi folosită"
+        exit 1
+    fi
+    if [ -n "$TARGET_TAG" ] && ! set_core_tag "$TARGET_TAG"; then
+        abort_update "CORE_VERSION nu a putut fi schimbat"
+        exit 1
+    fi
+
+    step "4. Imaginile noi (ECC rulează în continuare)"
     if ! check_docker_space; then
         abort_update "puțin spațiu pe disc"
         exit 1
@@ -963,18 +1094,20 @@ cmd_apply() {
     detect_changes
     if [ "${#CHANGED[@]}" -eq 0 ]; then
         ok "Nimic de aplicat: fiecare serviciu rulează deja imaginea și configurația de acum. ECC nu a fost oprit."
+        [ -z "$NEXT_LINE" ] || [ -n "$TARGET_TAG" ] ||
+            info "Linia nouă ${NEXT_LINE} rămâne disponibilă: sudo ./bin/update.sh apply --to v${NEXT_LINE}"
         drop_rollback_tags "$TS"
         rm -rf "${UPD_DIR:?}"
         PHASE="done"
-        ecc_log "update: nimic de aplicat, ECC ${OLD_VERSION:-?}"
+        ecc_log "update: nimic de aplicat, ECC ${OLD_VERSION:-?}${NEXT_LINE:+ (linia nouă ${NEXT_LINE} neaplicată)}"
         exit 0
     fi
     NEW_VERSION=$(img_version "$CORE_IMAGE" || true)
     upd_set NEW_VERSION "$NEW_VERSION"
 
-    step "4. Ce se schimbă"
+    step "5. Ce se schimbă"
     if [ -n "$NEW_VERSION" ] && [ "$NEW_VERSION" != "$OLD_VERSION" ]; then
-        info "ECC ${OLD_VERSION:-?} → ${NEW_VERSION}"
+        info "ECC ${OLD_VERSION:-?} → ${NEW_VERSION}${TARGET_TAG:+ (CORE_VERSION ${CUR_TAG} → ${TARGET_TAG})}"
     fi
     for s in "${CHANGED[@]}"; do info "${s}: ${REASON[$s]}"; done
     if ! ecc_any_running && ! ask_yes "ECC nu rulează acum. Îl actualizez și îl pornesc?"; then
@@ -1001,7 +1134,7 @@ cmd_apply() {
 
     t0=$SECONDS
     if [ "$do_backup" = 1 ]; then
-        step "5. Backup (ECC intră în mentenanță și se oprește)"
+        step "6. Backup (ECC intră în mentenanță și se oprește)"
         PHASE=backup
         if ! ECC_BACKUP_TIMESTAMP="$TS" "$ROOT/bin/backup.sh" --leave-stopped -d "$BACKUP_DIR"; then
             bad "Backup-ul nu a reușit; actualizarea NU a început."
@@ -1012,7 +1145,7 @@ cmd_apply() {
         upd_set BACKUP_TS "$TS"
         upd_set BACKUP_DIR "$(cd "$BACKUP_DIR" && pwd)"
     else
-        step "5. Mentenanță și oprire (fără backup)"
+        step "6. Mentenanță și oprire (fără backup)"
         PHASE=stopping
         if ecc_any_running; then
             maint_on || warn "Nu am putut pune ECC în mentenanță; îl opresc direct."
@@ -1030,14 +1163,14 @@ cmd_apply() {
     PHASE=stopped
     upd_set STATUS applying
 
-    step "6. Pornesc versiunea nouă (în mentenanță)"
+    step "7. Pornesc versiunea nouă (în mentenanță)"
     PHASE=starting
     stack_start_in_maintenance up || fail_update "pornirea versiunii noi"
     NEW_VERSION=$(running_version)
     upd_set NEW_VERSION "$NEW_VERSION"
     ok "ECC ${NEW_VERSION:-nou} rulează în mentenanță și a trecut verificările."
 
-    step "7. Ieșirea din mentenanță"
+    step "8. Ieșirea din mentenanță"
     PHASE=checked
     if [ "$(upd_get "$UPD_DIR" WAS_MAINT)" = on ]; then
         info "ECC era în mentenanță înainte de actualizare; rămâne în mentenanță."
