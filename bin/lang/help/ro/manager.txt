@@ -1,0 +1,24 @@
+Utilizare: sudo ./bin/manager.sh [status|help|version] [opțiuni]
+
+ECC Manager, interfața în terminal a acestui ECC: starea lui sus, comenzile acestui pachet
+într-un meniu (pornire, oprire, backup, actualizare, diagnostic...), serviciile, logurile
+lor, backup-urile și istoricul. Descarcă instrumentul ecc-manager din registry-ul din .env
+(REGISTRY_DOMAIN), îl instalează ca /usr/local/bin/ecc-manager și îl rulează pe acest
+server, în acest folder. Singur doar citește; fiecare modificare este un script al acestui
+pachet, rulat în terminal cu întrebările lui.
+
+  sudo ./bin/manager.sh             interfața: săgeți și Enter, ? pentru taste, q pentru
+                                    ieșire
+  sudo ./bin/manager.sh status      starea o singură dată, ca text (--json pentru un
+                                    program)
+  ./bin/manager.sh help             acest text (nu descarcă și nu modifică nimic)
+
+Opțiuni:
+  --no-pull      nu descarcă nimic; rulează ecc-manager deja instalat
+  --lang xx      limba mesajelor: en, ro, ru, uk (cea salvată: ./bin/lang.sh)
+  --refresh N    citește starea din nou la fiecare N secunde (implicit 10)
+  --ascii        caractere simple, pentru o consolă fără UTF-8
+
+Coduri de ieșire: 0 totul în regulă (status: toate serviciile rulează), 1 nu toate
+serviciile rulează, 3 Docker sau ECC-ul nu a fost găsit (sau ecc-manager nu a putut fi
+descărcat), 64 argumente greșite sau lipsește terminalul.
