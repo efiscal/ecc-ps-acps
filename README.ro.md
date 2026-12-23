@@ -112,6 +112,7 @@ Aflându-vă în cadrul folderului clonat, puteți executa următoarele comenzi:
 | Actualizare ECC (backup, mentenanță, rollback) | `sudo ./bin/update.sh apply` |
 | Actualizarea doar a acestui pachet (GitHub)    | `./bin/git-update.sh`   |
 | Diagnostic: de ce nu pornește ECC              | `sudo ./bin/diag.sh`    |
+| ECC Manager: starea și aceste comenzi într-un meniu | `sudo ./bin/manager.sh` |
 | Limba mesajelor (EN, RO, RU, UK)               | `./bin/lang.sh`         |
 | Generare checksum SHA-256                      | `./bin/checksum.sh`     |
 
@@ -151,6 +152,21 @@ Limba se ia, în ordine: din opțiunea `--lang`, din variabila de mediu `ECC_LAN
            8. Ieșirea din mentenanță                          38 s
            Total                                              3 min 06 s
 ```
+
+#### 7.3. ECC Manager: totul pe un singur ecran
+
+`sudo ./bin/manager.sh` deschide **ECC Manager**, un meniu în terminal: sus starea ECC (versiunea, serviciile, API-ul, mentenanța, ultimul backup, spațiul liber pe disc), în stânga comenzile din tabelul de mai sus, iar în dreapta serviciile, jurnalele lor, backup-urile și istoricul operațiilor.
+
+```sh
+sudo ./bin/manager.sh             # meniul
+sudo ./bin/manager.sh status      # starea o singură dată, ca text (cod de ieșire 0: toate serviciile rulează)
+./bin/manager.sh help             # ajutorul (nu descarcă și nu modifică nimic)
+```
+
+- Scriptul descarcă instrumentul `ecc-manager` din registry-ul setat în `.env` (`REGISTRY_DOMAIN`) și îl instalează ca `/usr/local/bin/ecc-manager`; la fiecare pornire ia versiunea cea mai nouă (`--no-pull` îl rulează pe cel instalat).
+- Taste: `↑ ↓` alegeți, `Enter` rulează sau deschide, `Tab` trece între meniu și listă, `Esc` înapoi, `r` citește din nou starea, `L` schimbă limba, `?` arată toate tastele, `q` ieșire.
+- Singur doar citește. Fiecare comandă rulează scriptul acestui pachet în terminal, cu întrebările lui; la final, `Enter` vă aduce înapoi în meniu. Comenzile care opresc sau modifică ECC cer întâi o confirmare, iar ștergerea datelor cere numele proiectului.
+- Vorbește limba scripturilor (7.1).
 
 ### 8. Instalare licență
 
@@ -354,10 +370,11 @@ Câteva lucruri bune de știut:
 
 Pentru mai multe detalii, vă rugăm să citiți **manualul oficial de instalare** care v-a fost transmis de Fiscal Partner.
 
-## Local Docker ports: 127.0.0.1 only (security)
+## Rețea și porturi (securitate)
 
-`docker compose` publishes this project only on **127.0.0.1**, its own loopback address, so it can run next to
-other projects on the same machine: open https://127.0.0.1:8443. **Never publish a port on 0.0.0.0** (a bare `"8443:443"`
-does that): it opens the service to every network the machine is on, and Docker bypasses the firewall.
-The rule is at the top of `docker-compose.yml`. On macOS, run `sudo ifconfig lo0 alias 127.0.0.1 up` once after
-each boot. After pulling this change, run `docker compose up -d` to move running containers.
+- ECC se accesează pe portul **8443** (HTTPS) al serverului: pe server, la https://127.0.0.1:8443, iar de la casele de marcat (POS) din rețea, la `https://<adresa serverului>:8443`.
+- Ca să ajungă casele de marcat la el, `docker-compose.yml` publică proxy-ul **pe toate adresele serverului** (`"8443:443"`), intenționat. ECC nu publică niciun alt port.
+- Docker își scrie propriile reguli de firewall pentru un port publicat, așa că `ufw` și `firewalld` de pe server **nu îl închid**. Lăsați portul 8443 accesibil doar din rețeaua caselor de marcat:
+  - nu redirecționați niciodată portul 8443 din internet spre acest server (în router);
+  - pe un server cu mai multe rețele (o adresă publică, un VPN), publicați portul doar pe adresa lui din rețeaua caselor de marcat, de exemplu `"192.168.1.10:8443:443"` în `docker-compose.yml`, apoi rulați `sudo ./bin/restart.sh`; `./bin/git-update.sh` păstrează această modificare locală la următoarele actualizări;
+  - un firewall în fața serverului (routerul) poate permite portul 8443 doar din acea rețea.
