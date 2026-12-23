@@ -1,0 +1,24 @@
+Utilizare: sudo ./bin/diag.sh [check|watch|report] [opțiuni]
+
+Diagnostic pentru acest ECC: de ce core-prepare stă pe «Waiting» sau repornește întruna,
+de ce serviciile rămân «Created». Descarcă instrumentul ecc-diag din registry-ul din .env
+(REGISTRY_DOMAIN), îl instalează ca /usr/local/bin/ecc-diag și îl rulează pe acest server.
+Instrumentul doar citește: nu pornește, nu oprește și nu modifică nimic din ECC.
+
+  sudo ./bin/diag.sh             verificarea și verdictul (câteva secunde)
+  sudo ./bin/diag.sh watch       urmărește pornirea live, până la final (Ctrl+C oprește doar
+                                 urmărirea)
+  sudo ./bin/diag.sh report      verificarea, plus loguri și metrici, într-un fișier pentru suport
+  ./bin/diag.sh help             acest text (nu descarcă și nu modifică nimic)
+
+Opțiuni:
+  --no-pull      nu descarcă nimic; rulează ecc-diag deja instalat
+  --lang xx      limba mesajelor: en, ro, ru, uk (cea salvată: ./bin/lang.sh)
+  celelalte merg la ecc-diag: --offline, --json, -o FIȘIER, -p PROIECT, -v ...
+
+Tot ce afișează diagnosticul se salvează și într-un fișier, de deschis și copiat după nevoie:
+  /tmp/ecc-diag-<server>-<data-ora>.log   (calea apare la final; ECC_DIAG_LOG=0 nu îl scrie)
+
+Raportul și fișierul nu conțin parole; trimiteți-le la support@fiscalpartner.md.
+Coduri de ieșire: 0 totul în regulă, 1 atenționări, 2 probleme, 3 Docker sau ECC-ul nu a fost
+găsit (sau ecc-diag nu a putut fi descărcat), 64 argumente greșite.

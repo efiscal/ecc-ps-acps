@@ -1,0 +1,10 @@
+Utilizare: ./bin/checksum.sh [--lang xx] [-h|--help]
+
+Afișează sumele de control SHA-256 ale aplicației ECC din imaginea acestei
+versiuni (CORE_VERSION din .env), pentru linux/amd64 și linux/arm64, ca să le
+comparați cu cele din README.ro.md. Întâi rulează multiarch/qemu-user-static
+(un container privilegiat), ca acest server să poată citi și imaginea arm64.
+
+Opțiuni:
+  --lang xx    Limba mesajelor: en, ro, ru, uk (cea salvată: ./bin/lang.sh).
+  -h, --help   Acest mesaj.

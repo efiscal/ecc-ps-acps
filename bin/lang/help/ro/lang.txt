@@ -1,0 +1,11 @@
+Utilizare: ./bin/lang.sh [LIMBA | --reset]
+
+Arată sau salvează limba mesajelor scripturilor din bin/ și a lui ecc-manager, pentru
+acest folder (fișierul .ecc-lang, pe care git-update.sh îl păstrează).
+
+  ./bin/lang.sh            arată limba folosită și de unde vine
+  ./bin/lang.sh ro         salvează româna (en, ro, ru, uk; ua înseamnă uk)
+  ./bin/lang.sh --reset    șterge alegerea salvată: din nou engleza
+
+Limbi: en English (implicit), ro Română, ru Русский, uk Українська.
+Doar pentru o rulare: --lang xx la orice script, sau variabila ECC_LANG=xx.

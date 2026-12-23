@@ -1,0 +1,41 @@
+Utilizare: sudo ./bin/update.sh [comandă] [opțiuni]
+
+Verifică și aplică actualizările acestui ECC: imaginile din registry și pachetul de pe
+GitHub. Fără comandă doar verifică: nu descarcă imagini, nu oprește și nu schimbă nimic.
+
+Comenzi:
+  check                 verifică versiunea de acum și ultima disponibilă (implicit)
+  apply                 actualizează: backup, mentenanță, migrare, verificări; la o eroare
+                        oferă revenirea la versiunea de dinainte
+  rollback [DATA-ORA]   revine la starea de dinainte de o actualizare (implicit ultima)
+  maintenance on|off|status
+                        mentenanța ECC: cererile primesc 503, serviciile de fundal se opresc
+  backup [opțiuni]      backup, la fel ca ./bin/backup.sh
+  restore [opțiuni]     restaurare, la fel ca ./bin/restore.sh
+  history [N]           ultimele N operații (implicit 20)
+  help                  acest mesaj
+
+Versiunea ECC (eticheta CORE_VERSION din .env, de exemplu efiscal/md/sp:v1.1):
+  apply actualizează implicit doar în linia de acum (v1.1 → ultima v1.1.x). Când în
+  registry există o linie nouă (v1.2), apply întreabă dacă treceți la ea (implicit NU;
+  --yes nu schimbă linia). Trecerea migrează baza de date: înapoi doar din backup.
+
+Opțiuni:
+  -y, --yes             fără întrebări: se ia răspunsul implicit la fiecare
+  --to vX.Y             apply trece ECC la linia vX.Y (sau la versiunea fixă vX.Y.Z) fără
+                        să mai întrebe de linie, de exemplu:
+                        sudo ./bin/update.sh apply --to v1.2
+  --no-backup           apply fără backup (nerecomandat: la o eroare datele nu pot fi
+                        restaurate)
+  -d, --dir FOLDER      unde sunt backup-urile (implicit ./backups sau variabila BACKUP_DIR)
+  --keep-maintenance    apply lasă ECC în mentenanță la final (ieșire: maintenance off)
+  --skip-git            nu verifică și nu actualizează pachetul de pe GitHub
+  --no-color            fără culori
+  --lang xx             limba mesajelor: en, ro, ru, uk (cea salvată: ./bin/lang.sh)
+
+Fiecare linie începe cu ora locală; o așteptare lungă arată o linie vie cu secundele
+trecute; apply și rollback se încheie cu durata fiecărui pas și totalul.
+
+Coduri de ieșire: 0 la zi sau reușit; 10 există o actualizare (check); 1 a eșuat;
+2 nu am putut verifica (registry, GitHub); 3 fără Docker, fără ECC sau fără .env aici;
+64 argumente greșite.

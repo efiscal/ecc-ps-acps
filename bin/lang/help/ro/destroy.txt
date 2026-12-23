@@ -1,0 +1,5 @@
+Utilizare: ./bin/destroy.sh [--lang xx]
+
+Șterge containerele ECC și păstrează volumele: baza de date și licența rămân.
+ECC este oprit curat înainte (ca de ./bin/stop.sh). ./bin/start.sh creează din nou
+containerele.

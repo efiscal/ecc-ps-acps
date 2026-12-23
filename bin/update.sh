@@ -1,7 +1,9 @@
 #!/bin/bash
 #
 # Checks and applies the updates of this ECC: its images in the registry and this package on
-# GitHub. Its messages are in Romanian, for the people who run it at the client.
+# GitHub. Its messages come from _ui.sh: the chosen language (--lang, ECC_LANG, .ecc-lang; English
+# by default), the local time at the start of each line, a live line while a long wait runs, and
+# how long each step took.
 #
 #     sudo ./bin/update.sh                    checks only (the default): what runs, what is available
 #     sudo ./bin/update.sh apply              updates: backup, maintenance, checks, rollback on error
@@ -14,7 +16,8 @@
 #   1. saves the state before, in .ecc-update/updates/<TS>/: the configuration files, the image
 #      and the version each service runs, the package's commit;
 #   2. when the package is behind GitHub, runs bin/git-update.sh, then runs itself again, as the
-#      new version of this script (ECC_UPDATE_TS carries the state folder over);
+#      new version of this script (ECC_UPDATE_TS carries the state folder over, ECC_UPDATE_T0 and
+#      ECC_UPDATE_STEPS the time and the steps so far);
 #   3. tags the images that run as ecc-rollback/<project>:<service>-<TS>, so they stay on disk;
 #   4. pulls the new images while the ECC still runs, and stops there when no service would change
 #      (neither its image nor its configuration: compose's config hash);
@@ -30,6 +33,9 @@
 #
 # It does not use _common.sh and never exports .env into its environment: an exported variable
 # would win over .env for docker compose, and a rollback puts the old .env back while it runs.
+#
+# history.log stays in English whatever the language, for support; maint_ended_since reads its
+# «maintenance off» and «restore …: OK» lines.
 #
 # Exit codes: 0 up to date or done; 10 an update exists (check); 1 failed; 2 could not check
 # (registry, GitHub); 3 no Docker, no ECC or no .env here; 64 wrong arguments.
@@ -50,47 +56,74 @@ MIN_DOCKER_FREE_KB=$((2 * 1024 * 1024))
 ACCEPT_MANIFEST="application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json"
 
 usage() {
-    cat <<EOF
-Utilizare: sudo ./bin/update.sh [comandă] [opțiuni]
+    ui_help update <<'EOF'
+Usage: sudo ./bin/update.sh [command] [options]
 
-Verifică și aplică actualizările acestui ECC: imaginile din registry și pachetul de pe
-GitHub. Fără comandă doar verifică: nu descarcă imagini, nu oprește și nu schimbă nimic.
+Checks and applies the updates of this ECC: its images in the registry and the package
+on GitHub. Without a command it only checks: it pulls no image, stops nothing and
+changes nothing.
 
-Comenzi:
-  check                 verifică versiunea de acum și ultima disponibilă (implicit)
-  apply                 actualizează: backup, mentenanță, migrare, verificări; la o eroare
-                        oferă revenirea la versiunea de dinainte
-  rollback [DATA-ORA]   revine la starea de dinainte de o actualizare (implicit ultima)
+Commands:
+  check                 checks the version that runs and the newest one available (default)
+  apply                 updates: backup, maintenance, migration, checks; on an error it
+                        offers to go back to the version from before
+  rollback [DATE-TIME]  goes back to the state before an update (the last one by default)
   maintenance on|off|status
-                        mentenanța ECC: cererile primesc 503, serviciile de fundal se opresc
-  backup [opțiuni]      backup, la fel ca ./bin/backup.sh
-  restore [opțiuni]     restaurare, la fel ca ./bin/restore.sh
-  history [N]           ultimele N operații (implicit 20)
-  help                  acest mesaj
+                        ECC's maintenance: requests get 503, the background services stop
+  backup [options]      a backup, the same as ./bin/backup.sh
+  restore [options]     a restore, the same as ./bin/restore.sh
+  history [N]           the last N operations (default 20)
+  help                  this help
 
-Versiunea ECC (eticheta CORE_VERSION din .env, de exemplu efiscal/md/sp:v1.1):
-  apply actualizează implicit doar în linia de acum (v1.1 → ultima v1.1.x). Când în
-  registry există o linie nouă (v1.2), apply întreabă dacă treceți la ea (implicit NU;
-  --yes nu schimbă linia). Trecerea migrează baza de date: înapoi doar din backup.
+The ECC version (the tag of CORE_VERSION in .env, for example efiscal/md/sp:v1.1):
+  by default apply updates only within the current line (v1.1 → the newest v1.1.x).
+  When the registry has a newer line (v1.2), apply asks whether to move to it (default
+  NO; --yes does not change the line). Moving migrates the database: going back is
+  possible only from a backup.
 
-Opțiuni:
-  -y, --yes             fără întrebări: se ia răspunsul implicit la fiecare
-  --to vX.Y             apply trece ECC la linia vX.Y (sau la versiunea fixă vX.Y.Z) fără să
-                        mai întrebe de linie, de exemplu: sudo ./bin/update.sh apply --to v1.2
-  --no-backup           apply fără backup (nerecomandat: la o eroare datele nu pot fi restaurate)
-  -d, --dir FOLDER      unde sunt backup-urile (implicit ./backups sau variabila BACKUP_DIR)
-  --keep-maintenance    apply lasă ECC în mentenanță la final (ieșire: maintenance off)
-  --skip-git            nu verifică și nu actualizează pachetul de pe GitHub
-  --no-color            fără culori
+Options:
+  -y, --yes             no questions: the default answer is taken at each one
+  --to vX.Y             apply moves ECC to the line vX.Y (or to the fixed version vX.Y.Z)
+                        without asking about the line, for example:
+                        sudo ./bin/update.sh apply --to v1.2
+  --no-backup           apply without a backup (not recommended: on an error the data
+                        cannot be restored)
+  -d, --dir FOLDER      where the backups are (default ./backups or the variable BACKUP_DIR)
+  --keep-maintenance    apply leaves ECC in maintenance at the end (to end it:
+                        maintenance off)
+  --skip-git            does not check or update the package from GitHub
+  --no-color            no colours
+  --lang xx             language of the messages: en, ro, ru, uk (the saved one: ./bin/lang.sh)
 
-Coduri de ieșire: 0 la zi sau reușit; 10 există o actualizare (check); 1 a eșuat;
-2 nu am putut verifica (registry, GitHub); 3 fără Docker, fără ECC sau fără .env aici;
-64 argumente greșite.
+Each line starts with the local time; a long wait shows a live line with the seconds
+passed; apply and rollback end with the duration of each step and the total.
+
+Exit codes: 0 up to date or done; 10 an update exists (check); 1 failed;
+2 could not check (registry, GitHub); 3 no Docker, no ECC or no .env here;
+64 wrong arguments.
 EOF
 }
 
 # ---------------------------------------------------------------------------------------------
 # Arguments
+
+# --lang was read by _ui.sh and exported as ECC_LANG (backup.sh and git-update.sh speak the same
+# language): it is left out of the arguments here.
+ARGS=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --lang)
+            shift
+            if [ $# -gt 0 ]; then shift; fi
+            ;;
+        --lang=*) shift ;;
+        *)
+            ARGS+=("$1")
+            shift
+            ;;
+    esac
+done
+set -- ${ARGS[@]+"${ARGS[@]}"}
 
 CMD=check
 CMD_ARGS=()
@@ -113,7 +146,7 @@ if [ $# -gt 0 ]; then
             ;;
         -*) ;;
         *)
-            printf 'EROARE: comandă necunoscută: %s\n\n' "$1" >&2
+            bad 'Unknown command: %s' "$1" >&2
             usage >&2
             exit 64
             ;;
@@ -129,7 +162,7 @@ while [ $# -gt 0 ]; do
         -y | --yes) export ECC_ASSUME_YES=1 ;;
         --no-backup) NO_BACKUP=1 ;;
         -d | --dir)
-            [ -n "${2:-}" ] || die "$1 cere un folder." 64
+            [ -n "${2:-}" ] || die_code 64 '%s needs a folder.' "$1"
             BACKUP_DIR=$2
             shift
             ;;
@@ -137,21 +170,22 @@ while [ $# -gt 0 ]; do
         --skip-git) SKIP_GIT=1 ;;
         --to | --to=*)
             if [ "$1" = --to ]; then
-                [ -n "${2:-}" ] || die "--to cere o versiune, de exemplu --to v1.2" 64
+                [ -n "${2:-}" ] || die_code 64 '--to needs a version, for example --to v1.2'
                 TO_TAG=$2
                 shift
             else
                 TO_TAG=${1#--to=}
             fi
             TO_TAG="v${TO_TAG#v}"
-            [[ "$TO_TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "--to ${TO_TAG}: versiunea se scrie vX.Y (o linie) sau vX.Y.Z (o versiune fixă)." 64
+            [[ "$TO_TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] ||
+                die_code 64 '--to %s: a version is written vX.Y (a line) or vX.Y.Z (a fixed version).' "$TO_TAG"
             ;;
         --no-color)
             export NO_COLOR=1
-            ecc_ui_init
+            ui_init
             ;;
         -h | --help) CMD=help ;;
-        -*) die "opțiune necunoscută: $1 (vedeți ./bin/update.sh help)" 64 ;;
+        -*) die_code 64 'Unknown option: %s (see ./bin/update.sh help)' "$1" ;;
         *) POS+=("$1") ;;
     esac
     shift
@@ -160,9 +194,10 @@ done
 # ---------------------------------------------------------------------------------------------
 # Small helpers
 
-fmt_dur() {
+# A duration in English, for history.log (the screen uses _ui_dur, in the chosen language).
+en_dur() {
     local s=$1
-    if [ "$s" -ge 60 ]; then printf '%d min %d s' $((s / 60)) $((s % 60)); else printf '%d s' "$s"; fi
+    if [ "$s" -ge 60 ]; then printf '%d min %02d s' $((s / 60)) $((s % 60)); else printf '%d s' "$s"; fi
 }
 
 # 20261221-163000 → 2026-12-21 16:30:00
@@ -180,14 +215,6 @@ git_head() { git -C "$ROOT" -c safe.directory="$ROOT" rev-parse --short HEAD 2>/
 
 svc_image() { ecc_cfg | jq -r --arg s "$1" '.services[$s].image // empty'; }
 
-# The ECC's version that runs: the label BUILD_VERSION of the HTTP service, else core-prepare's.
-running_version() {
-    local v
-    v=$(ctr_version "$HTTP_SVC" || true)
-    [ -n "$v" ] || v=$(ctr_version "$PREPARE_SVC" || true)
-    printf '%s' "$v"
-}
-
 TMPD=""
 tmp_init() {
     [ -n "$TMPD" ] && return 0
@@ -201,21 +228,30 @@ tmp_clean() {
     TMPD=""
 }
 
+# The last line of `git-update.sh --short`, without the time a die line starts with.
+pkg_short() {
+    local out rc=0
+    out=$("$ROOT/bin/git-update.sh" --short 2>&1) || rc=$?
+    out=$(printf '%s\n' "$out" | tail -n 1)
+    PKG_LINE=${out#\[[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\] }
+    return "$rc"
+}
+
 # Docker, compose, jq, .env and docker-compose.yml, with these messages and exit codes. .env is
 # read in a subshell, for REGISTRY_DOMAIN only (see the header).
 load_stack() {
-    command -v docker >/dev/null 2>&1 || die "Docker nu este instalat pe acest server." 3
-    docker info >/dev/null 2>&1 || die "Docker nu răspunde. Rulați cu sudo: sudo ./bin/update.sh ${CMD}" 3
-    docker compose version >/dev/null 2>&1 || die "lipsește docker compose (pluginul Compose v2)." 3
-    command -v jq >/dev/null 2>&1 || die "lipsește jq: dnf install jq   sau   apt install jq" 3
-    command -v curl >/dev/null 2>&1 || die "lipsește curl: dnf install curl   sau   apt install curl" 3
-    [ -f .env ] || die "lipsește fișierul .env din ${ROOT}." 3
+    command -v docker >/dev/null 2>&1 || die_code 3 'Docker is not installed on this server.'
+    docker info >/dev/null 2>&1 || die_code 3 'Docker does not answer. Run it with sudo: %s' "sudo ./bin/update.sh ${CMD}"
+    docker compose version >/dev/null 2>&1 || die_code 3 'docker compose is missing (the Compose v2 plugin).'
+    command -v jq >/dev/null 2>&1 || die_code 3 'jq is missing: dnf install jq   or   apt install jq'
+    command -v curl >/dev/null 2>&1 || die_code 3 'curl is missing: dnf install curl   or   apt install curl'
+    [ -f .env ] || die_code 3 'The .env file is missing from %s.' "$ROOT"
     REGISTRY_DOMAIN=$(set +u; set -a; . ./.env >/dev/null 2>&1; printf '%s' "${REGISTRY_DOMAIN:-}") || REGISTRY_DOMAIN=""
     REGISTRY_DOMAIN=${REGISTRY_DOMAIN//$'\r'/}
     PROJECT=$(docker compose config --format json 2>/dev/null | jq -r '.name // empty') || PROJECT=""
-    [ -n "$PROJECT" ] || die "docker-compose.yml nu poate fi citit. Verificați: docker compose config" 3
-    ecc_roles || die "nu găsesc serviciile ECC în docker-compose.yml." 3
-    [ -n "$CORE_IMAGE" ] || die "nu găsesc imaginea ECC (serviciul ${PREPARE_SVC}) în docker-compose.yml." 3
+    [ -n "$PROJECT" ] || die_code 3 'docker-compose.yml cannot be read. Check it with: %s' 'docker compose config'
+    ecc_roles || die_code 3 'Cannot find the ECC services in docker-compose.yml.'
+    [ -n "$CORE_IMAGE" ] || die_code 3 'Cannot find the ECC image (the service %s) in docker-compose.yml.' "$PREPARE_SVC"
     ARCH=$(docker version --format '{{.Server.Arch}}' 2>/dev/null) || ARCH=""
     ARCH=${ARCH:-amd64}
 }
@@ -297,9 +333,9 @@ reg_get() {
 
 reg_why() {
     case "${REG_CODE:-000}" in
-        000) printf 'nu răspunde în %s s' "$REG_TIMEOUT" ;;
-        401 | 403) printf 'acces refuzat, HTTP %s' "$REG_CODE" ;;
-        404) printf 'imaginea nu există acolo, HTTP 404' ;;
+        000) t 'no answer in %s s' "$REG_TIMEOUT" ;;
+        401 | 403) t 'access refused, HTTP %s' "$REG_CODE" ;;
+        404) t 'the image is not there, HTTP 404' ;;
         *) printf 'HTTP %s' "$REG_CODE" ;;
     esac
 }
@@ -389,36 +425,42 @@ check_images() {
         [ "$want" = 1 ] && run_ver=$(running_version)
         rdig=""
         rver=""
+        spin_start 'Asking the registry about %s...' "$short"
         if remote_info "$ref" "$want"; then
             rdig=$R_DIGEST
             rver=$R_VERSION
         fi
+        spin_stop -
         if [ -z "$rdig" ]; then
-            warn "${label}: nu pot citi registry-ul ($(reg_why))."
+            warn '%s: cannot read the registry (%s).' "$label" "$(reg_why)"
             IMG_UNKNOWN=1
         elif [ -z "$lid" ]; then
-            warn "${label}: imaginea nu este descărcată pe acest server${rver:+; în registry: ${rver}}."
+            if [ -n "$rver" ]; then
+                warn '%s: the image is not pulled on this server; the registry has %s.' "$label" "$rver"
+            else
+                warn '%s: the image is not pulled on this server.' "$label"
+            fi
             IMG_UPDATE=1
-            UPD_ITEMS+=("${label}: imagine de descărcat")
+            UPD_ITEMS+=("$(t '%s: an image to pull' "$label")")
         elif ! grep -qxF -- "$rdig" <<<"$ldig"; then
             if [ "$want" = 1 ]; then
                 if [ -n "$rver" ] && [ "$rver" = "$run_ver" ]; then
-                    warn "${label}: rulează ${run_ver}; în registry este o imagine reconstruită a aceleiași versiuni."
+                    warn '%s: runs %s; the registry has a rebuilt image of the same version.' "$label" "$run_ver"
                 else
-                    warn "${label}: rulează ${run_ver:-?}; în registry este ${rver:-o versiune nouă}."
+                    warn '%s: runs %s; the registry has %s.' "$label" "${run_ver:-?}" "${rver:-$(t 'a new version')}"
                 fi
-                UPD_ITEMS+=("ECC ${run_ver:-?} → ${rver:-versiune nouă}")
+                UPD_ITEMS+=("ECC ${run_ver:-?} → ${rver:-$(t 'a new version')}")
             else
-                warn "${label}: în registry este o imagine nouă."
-                UPD_ITEMS+=("${label}: imagine nouă")
+                warn '%s: the registry has a new image.' "$label"
+                UPD_ITEMS+=("$(t '%s: a new image' "$label")")
             fi
             IMG_UPDATE=1
         elif [ "${#stale[@]}" -gt 0 ]; then
-            warn "${label}: versiunea nouă${lver:+ (${lver})} este descărcată, dar rulează încă cea veche în: ${stale[*]}."
+            warn '%s: the new version%s is pulled, but the old one still runs in: %s.' "$label" "${lver:+ ($lver)}" "${stale[*]}"
             IMG_UPDATE=1
-            UPD_ITEMS+=("${label}: de aplicat imaginea descărcată deja${lver:+ (${lver})}")
+            UPD_ITEMS+=("$(t '%s: to apply the image already pulled%s' "$label" "${lver:+ ($lver)}")")
         else
-            ok "${label}: la zi${run_ver:+, ${run_ver}}."
+            ok '%s: up to date%s.' "$label" "${run_ver:+, $run_ver}"
         fi
     done
     check_lines
@@ -454,25 +496,39 @@ line_info() {
     return 0
 }
 
+# line_info with a live line (the list of tags can take a few requests).
+line_info_live() {
+    local rc=0
+    spin_start 'Reading the list of versions in the registry...'
+    line_info || rc=$?
+    spin_stop -
+    return "$rc"
+}
+
+# « (the newest version 1.2.71)» after the new line's name, or nothing.
+next_latest_txt() {
+    [ -z "$NEXT_LATEST" ] || printf ' (%s)' "$(t 'the newest version %s' "$NEXT_LATEST")"
+}
+
 # check: the line, a fixed version behind its line, a newer line (an update that needs a yes).
 check_lines() {
-    if ! line_info; then
-        [ -z "$CUR_LINE" ] || info "Lista versiunilor din registry nu poate fi citită ($(reg_why))."
+    if ! line_info_live; then
+        [ -z "$CUR_LINE" ] || info 'The list of versions in the registry cannot be read (%s).' "$(reg_why)"
         return 0
     fi
     if [ -n "$LINE_LATEST" ]; then
-        info "Linia ${CUR_LINE}: ultima versiune publicată este ${LINE_LATEST}."
+        info 'Line %s: the newest published version is %s.' "$CUR_LINE" "$LINE_LATEST"
         if [ -n "$CUR_PIN" ] && version_lt "$CUR_PIN" "$LINE_LATEST"; then
-            warn "CORE_VERSION din .env este fixat pe v${CUR_PIN}; apply vă propune ${LINE_LATEST}."
+            warn 'CORE_VERSION in .env is fixed at v%s; apply offers %s.' "$CUR_PIN" "$LINE_LATEST"
             IMG_UPDATE=1
-            UPD_ITEMS+=("ECC ${CUR_PIN} → ${LINE_LATEST} (versiunea fixată în .env)")
+            UPD_ITEMS+=("$(t 'ECC %s → %s (the version fixed in .env)' "$CUR_PIN" "$LINE_LATEST")")
         fi
     fi
     if [ -n "$NEXT_LINE" ]; then
-        warn "Există linia nouă ${NEXT_LINE}${NEXT_LATEST:+ (ultima versiune ${NEXT_LATEST})}. Trecerea la ea se face doar cu confirmarea dvs."
+        warn 'There is a new line %s%s. Moving to it happens only with your confirmation.' "$NEXT_LINE" "$(next_latest_txt)"
         IMG_UPDATE=1
-        UPD_ITEMS+=("linia nouă ${NEXT_LINE}${NEXT_LATEST:+ (${NEXT_LATEST})}: apply întreabă (implicit NU), sau direct: sudo ./bin/update.sh apply --to v${NEXT_LINE}")
-        [ "$NEWER_LINES" = "$NEXT_LINE" ] || info "Linii noi în registry: ${NEWER_LINES}."
+        UPD_ITEMS+=("$(t 'the new line %s%s: apply asks (default NO), or directly: %s' "$NEXT_LINE" "${NEXT_LATEST:+ ($NEXT_LATEST)}" "sudo ./bin/update.sh apply --to v${NEXT_LINE}")")
+        [ "$NEWER_LINES" = "$NEXT_LINE" ] || info 'New lines in the registry: %s.' "$NEWER_LINES"
     fi
 }
 
@@ -483,8 +539,8 @@ check_stack() {
         st=$(ctr_state "$s")
         if [ "$s" = "$PREPARE_SVC" ]; then
             case "$st" in
-                exited) [ "$(ctr_exitcode "$s")" = 0 ] || probs+=("${s}: a eșuat (cod $(ctr_exitcode "$s"))") ;;
-                running) probs+=("${s}: rulează, migrarea bazei de date este în curs") ;;
+                exited) [ "$(ctr_exitcode "$s")" = 0 ] || probs+=("$(t '%s: failed (code %s)' "$s" "$(ctr_exitcode "$s")")") ;;
+                running) probs+=("$(t '%s: runs, the database migration is in progress' "$s")") ;;
                 absent) ;;
                 *) probs+=("${s}: ${st}") ;;
             esac
@@ -494,29 +550,29 @@ check_stack() {
         if [ "$st" = running ]; then
             nrun=$((nrun + 1))
             if [ "$s" != "$HTTP_SVC" ] && [ "$(ctr_health "$s")" = unhealthy ]; then
-                probs+=("${s}: rulează, dar nu este sănătos")
+                probs+=("$(t '%s: runs, but is not healthy' "$s")")
             fi
         else
             probs+=("${s}: ${st}")
         fi
     done
     if [ "$nrun" = "$n" ]; then
-        ok "Rulează toate serviciile (${nrun} din ${n})."
+        ok 'All services run (%d of %d).' "$nrun" "$n"
     elif [ "$nrun" = 0 ]; then
-        warn "ECC nu rulează: niciun serviciu pornit."
+        warn 'ECC does not run: no service is started.'
         probs=()
     else
-        warn "Rulează ${nrun} din ${n} servicii."
+        warn '%d of %d services run.' "$nrun" "$n"
     fi
-    for s in "${probs[@]}"; do warn "$s"; done
+    for s in ${probs[@]+"${probs[@]}"}; do warn '%s' "$s"; done
 
     m=$(maint_state)
-    [ "$m" != on ] || warn "ECC este în mentenanță: cererile primesc 503. Ieșire: sudo ./bin/update.sh maintenance off"
+    [ "$m" != on ] || warn 'ECC is in maintenance: requests get 503. To end it: %s' 'sudo ./bin/update.sh maintenance off'
     if ctr_running "$HTTP_SVC"; then
         code=$(http_health)
         case "$code" in
-            200) ok "API-ul răspunde (200)." ;;
-            *) bad "API-ul nu răspunde (/api/health: ${code})." ;;
+            200) ok 'The API answers (200).' ;;
+            *) bad 'The API does not answer (/api/health: %s).' "$code" ;;
         esac
     fi
 
@@ -526,14 +582,14 @@ check_stack() {
         ver=$(sed -n 's/^ECC_VERSION=//p' "$BACKUP_DIR/$last/config/ecc-info.env" 2>/dev/null | tail -n 1)
         age=$((($(date +%s) - $(date -d "$(ts_human "$last")" +%s 2>/dev/null || date +%s)) / 86400))
         case "$age" in
-            0) when="azi" ;;
-            1) when="ieri" ;;
-            *) when="acum ${age} zile" ;;
+            0) when=$(t 'today') ;;
+            1) when=$(t 'yesterday') ;;
+            *) when=$(t '%d days ago' "$age") ;;
         esac
-        info "Ultimul backup: $(ts_human "$last") (${when})${ver:+, ECC ${ver}}, ${size:-?}, în ${BACKUP_DIR}/${last}/"
-        [ "$age" -le 7 ] || warn "Ultimul backup are ${age} zile. Faceți unul: sudo ./bin/update.sh backup"
+        info 'The last backup: %s (%s)%s, %s, in %s/' "$(ts_human "$last")" "$when" "${ver:+, ECC $ver}" "${size:-?}" "$BACKUP_DIR/$last"
+        [ "$age" -le 7 ] || warn 'The last backup is %d days old. Make one: %s' "$age" 'sudo ./bin/update.sh backup'
     else
-        warn "Niciun backup în ${BACKUP_DIR}/. Faceți unul: sudo ./bin/update.sh backup"
+        warn 'No backup in %s/. Make one: %s' "$BACKUP_DIR" 'sudo ./bin/update.sh backup'
     fi
 
     bdir=$BACKUP_DIR
@@ -545,65 +601,70 @@ check_stack() {
     fi
     if [ -n "${free_b:-}" ]; then
         if [ -n "$mnt_d" ] && [ "$mnt_d" != "$mnt_b" ]; then
-            info "Spațiu liber: $(human_kb "$free_b") pe ${mnt_b} (backup-uri), $(human_kb "$free_d") pe ${mnt_d} (Docker)."
+            info 'Free space: %s on %s (backups), %s on %s (Docker).' "$(human_kb "$free_b")" "$mnt_b" "$(human_kb "$free_d")" "$mnt_d"
         else
-            info "Spațiu liber: $(human_kb "$free_b") pe ${mnt_b} (backup-uri și Docker)."
+            info 'Free space: %s on %s (backups and Docker).' "$(human_kb "$free_b")" "$mnt_b"
         fi
         [ "${free_d:-$free_b}" -ge "$MIN_DOCKER_FREE_KB" ] ||
-            warn "Sub 2 GB liberi pentru imagini noi pe ${mnt_d:-$mnt_b}."
+            warn 'Less than 2 GB free for new images on %s.' "${mnt_d:-$mnt_b}"
     fi
 }
 
 cmd_check() {
-    local pkg_rc=0 pkg_line="" upd=0 unk=0 it
+    local pkg_rc=0 upd=0 unk=0 rc=0 it
     load_stack
     tmp_init
     ctr_cache_on
-    printf '\n%sECC: verificarea actualizărilor%s  (%s, %s)\n' "$C_BLD" "$C_RST" "$(hostname 2>/dev/null || echo '?')" "$(date '+%Y-%m-%d %H:%M')"
-    info "Folder: ${ROOT}   proiect Docker: ${PROJECT}"
+    # A quick check: no «Step took» line after each step, one total at the end.
+    UI_STEP_TIMES=0
+    ui_title 'ECC: checking for updates'
+    info 'Folder: %s   Docker project: %s' "$ROOT" "$PROJECT"
 
-    step "Pachetul (scripturile și configurația, de pe GitHub)"
+    step 'The package (scripts and configuration, from GitHub)'
     if [ "$SKIP_GIT" = 1 ]; then
-        info "Nu îl verific (--skip-git)."
+        info 'Not checked (--skip-git).'
     else
-        pkg_line=$("$ROOT/bin/git-update.sh" --short 2>&1) || pkg_rc=$?
-        pkg_line=$(printf '%s\n' "$pkg_line" | tail -n 1)
+        spin_start 'Asking GitHub about the package...'
+        pkg_short || pkg_rc=$?
+        spin_stop -
         case "$pkg_rc" in
-            0) ok "$pkg_line" ;;
+            0) ok '%s' "$PKG_LINE" ;;
             10)
-                warn "$pkg_line"
+                warn '%s' "$PKG_LINE"
                 upd=1
-                UPD_ITEMS+=("pachetul: ${pkg_line}")
+                UPD_ITEMS+=("$(t 'the package: %s' "$PKG_LINE")")
                 ;;
-            3) info "$pkg_line" ;;
+            3) info '%s' "$PKG_LINE" ;;
             *)
-                bad "$pkg_line"
+                bad '%s' "$PKG_LINE"
                 unk=1
                 ;;
         esac
     fi
 
-    step "Imaginile (registry: ${REGISTRY_DOMAIN:-?})"
+    step 'The images (registry: %s)' "${REGISTRY_DOMAIN:-?}"
     check_images
     [ "$IMG_UPDATE" = 0 ] || upd=1
     [ "$IMG_UNKNOWN" = 0 ] || unk=1
 
-    step "Starea ECC"
+    step 'The state of ECC'
     check_stack
 
-    step "Rezultat"
+    step 'Result'
     if [ "$upd" = 1 ]; then
-        warn "Există o actualizare:"
-        for it in "${UPD_ITEMS[@]}"; do printf '      - %s\n' "$it"; done
-        printf '    Aplicați-o (backup, mentenanță, verificări, rollback la eroare):\n        sudo ./bin/update.sh apply\n'
-        return 10
+        warn 'There is an update:'
+        for it in "${UPD_ITEMS[@]}"; do item '- %s' "$it"; done
+        info 'Apply it (backup, maintenance, checks, rollback on an error):'
+        item '%s' 'sudo ./bin/update.sh apply'
+        rc=10
+    elif [ "$unk" = 1 ]; then
+        warn 'Not everything could be checked (see above); what could be checked is up to date.'
+        rc=2
+    else
+        ok 'ECC is up to date.'
     fi
-    if [ "$unk" = 1 ]; then
-        warn "Nu am putut verifica tot (vedeți mai sus); ce am putut verifica este la zi."
-        return 2
-    fi
-    ok "ECC este la zi."
-    return 0
+    info 'Checked in %s.' "$(ui_elapsed)"
+    return "$rc"
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -682,20 +743,20 @@ prune_rollbacks() {
     local t d n=0
     local -a tss=() dirs=()
     mapfile -t tss < <(docker images --format '{{.Tag}}' "ecc-rollback/${PROJECT}" 2>/dev/null | grep -oE '[0-9]{8}-[0-9]{6}$' | sort -ru || true)
-    for t in "${tss[@]}"; do
+    for t in ${tss[@]+"${tss[@]}"}; do
         n=$((n + 1))
         [ "$n" -le "$KEEP_ROLLBACKS" ] || drop_rollback_tags "$t"
     done
     n=0
     mapfile -t dirs < <(ls -1 "$UPDATES_DIR" 2>/dev/null | grep -E '^[0-9]{8}-[0-9]{6}$' | sort -r || true)
-    for d in "${dirs[@]}"; do
+    for d in ${dirs[@]+"${dirs[@]}"}; do
         n=$((n + 1))
         [ "$n" -le "$KEEP_UPDATE_DIRS" ] || rm -rf "${UPDATES_DIR:?}/${d}"
     done
 }
 
 # Each service whose container would change: a new image, a new configuration (compose's config
-# hash), or no container yet. CHANGED and REASON.
+# hash), or no container yet. CHANGED and REASON (in the chosen language).
 declare -A REASON=()
 CHANGED=()
 detect_changes() {
@@ -711,21 +772,28 @@ detect_changes() {
         curid=$(ctr_field "$s" '{{.Image}}' || true)
         if [ -z "$curid" ]; then
             CHANGED+=("$s")
-            REASON[$s]="containerul nu există încă"
+            REASON[$s]=$(t 'the container does not exist yet')
         elif [ -n "$newid" ] && [ "$newid" != "$curid" ]; then
             nv=$(img_version "$ref" || true)
             ov=$(ctr_version "$s" || true)
             CHANGED+=("$s")
-            REASON[$s]="imagine nouă"
-            if [ -n "$nv$ov" ] && [ "$nv" != "$ov" ]; then REASON[$s]="imagine nouă (${ov:-?} → ${nv:-?})"; fi
+            REASON[$s]=$(t 'a new image')
+            if [ -n "$nv$ov" ] && [ "$nv" != "$ov" ]; then REASON[$s]=$(t 'a new image (%s → %s)' "${ov:-?}" "${nv:-?}"); fi
         elif [ -n "${hashes[$s]:-}" ]; then
             hc=$(ctr_field "$s" '{{index .Config.Labels "com.docker.compose.config-hash"}}' || true)
             if [ -n "$hc" ] && [ "$hc" != "${hashes[$s]}" ]; then
                 CHANGED+=("$s")
-                REASON[$s]="configurație nouă (docker-compose.yml, .env sau docker/)"
+                REASON[$s]=$(t 'a new configuration (docker-compose.yml, .env or docker/)')
             fi
         fi
     done
+    # core-prepare runs once and ends, and `docker container prune` (or `docker system prune`)
+    # removes it then. Missing while nothing else changed, it is no change: the migrations of this
+    # image already ran, and the next start creates it again. Otherwise apply would stop the ECC
+    # for minutes only to create it.
+    if [ "${#CHANGED[@]}" -eq 1 ] && [ "${CHANGED[0]}" = "$PREPARE_SVC" ] && [ -z "$(ctr_id "$PREPARE_SVC")" ]; then
+        CHANGED=()
+    fi
 }
 
 # apply: which tag CORE_VERSION should have. Within the line by default; a newer line only with a
@@ -734,43 +802,45 @@ TARGET_TAG=""
 choose_target() {
     local want
     TARGET_TAG=""
-    if ! line_info; then
+    if ! line_info_live; then
         if [ -n "$TO_TAG" ]; then
-            bad "Nu pot citi versiunile din registry ($(reg_why)): nu pot trece la ${TO_TAG}."
+            bad 'Cannot read the versions in the registry (%s): cannot move to %s.' "$(reg_why)" "$TO_TAG"
             return 1
         fi
-        [ -z "$CUR_LINE" ] || info "Lista versiunilor din registry nu poate fi citită; rămân pe eticheta ${CUR_TAG}."
+        [ -z "$CUR_LINE" ] || info 'The list of versions in the registry cannot be read; the tag stays %s.' "$CUR_TAG"
         return 0
     fi
-    info "ECC ${OLD_VERSION:-?}: linia ${CUR_LINE} (CORE_VERSION=${CORE_REPO}:${CUR_TAG} în .env); ultima din linie: ${LINE_LATEST:-?}."
+    info 'ECC %s: line %s (CORE_VERSION=%s:%s in .env); the newest in the line: %s.' \
+        "${OLD_VERSION:-?}" "$CUR_LINE" "$CORE_REPO" "$CUR_TAG" "${LINE_LATEST:-?}"
     if [ -n "$TO_TAG" ]; then
         if ! grep -qxF -- "$TO_TAG" "$TMPD/tags"; then
-            bad "În registry nu există ${CORE_REPO}:${TO_TAG}."
+            bad 'The registry has no %s:%s.' "$CORE_REPO" "$TO_TAG"
             return 1
         fi
         want=${TO_TAG#v}
         # A line older than this one, or a fixed version older than the one running.
         if { [[ "$want" == *.*.* ]] && [ -n "$OLD_VERSION" ] && version_lt "$want" "$OLD_VERSION"; } ||
             { [[ "$want" != *.*.* ]] && version_lt "$want" "$CUR_LINE"; }; then
-            bad "${TO_TAG} este mai veche decât ECC de acum (${OLD_VERSION:-$CUR_TAG}): o versiune mai veche nu pornește pe baza de date a uneia mai noi. Pentru înapoi: sudo ./bin/update.sh rollback"
+            bad '%s is older than the ECC that runs (%s): an older version does not start on the database of a newer one. To go back: %s' \
+                "$TO_TAG" "${OLD_VERSION:-$CUR_TAG}" 'sudo ./bin/update.sh rollback'
             return 1
         fi
         [ "$TO_TAG" = "$CUR_TAG" ] || TARGET_TAG=$TO_TAG
-        [ -z "$TARGET_TAG" ] || info "Trec ECC la ${TO_TAG} (--to)."
+        [ -z "$TARGET_TAG" ] || info 'Moving ECC to %s (--to).' "$TO_TAG"
         return 0
     fi
     if [ -n "$NEXT_LINE" ]; then
-        warn "Există linia nouă ${NEXT_LINE}${NEXT_LATEST:+ (ultima versiune ${NEXT_LATEST})}."
-        info "Trecerea la o linie nouă migrează baza de date; înapoi se poate reveni doar din backup (îl face acest script)."
-        if ask_no "Treceți ECC de la linia ${CUR_LINE} la linia ${NEXT_LINE}?"; then
+        warn 'There is a new line %s%s.' "$NEXT_LINE" "$(next_latest_txt)"
+        info 'Moving to a new line migrates the database; going back is possible only from a backup (this script makes it).'
+        if ask_no 'Move ECC from line %s to line %s?' "$CUR_LINE" "$NEXT_LINE"; then
             # The same style as before: a line follows its releases, a fixed version stays fixed.
             if [ -n "$CUR_PIN" ] && [ -n "$NEXT_LATEST" ]; then TARGET_TAG="v${NEXT_LATEST}"; else TARGET_TAG="v${NEXT_LINE}"; fi
             return 0
         fi
-        info "Rămâne linia ${CUR_LINE}: se actualizează doar în cadrul ei (${CUR_LINE}.x)."
+        info 'The line stays %s: it updates only within it (%s.x).' "$CUR_LINE" "$CUR_LINE"
     fi
     if [ -n "$CUR_PIN" ] && [ -n "$LINE_LATEST" ] && version_lt "$CUR_PIN" "$LINE_LATEST"; then
-        if ask_yes "CORE_VERSION este fixat pe v${CUR_PIN}. Îl aduc la v${LINE_LATEST}, ultima din linia ${CUR_LINE}?"; then
+        if ask_yes 'CORE_VERSION is fixed at v%s. Bring it to v%s, the newest in line %s?' "$CUR_PIN" "$LINE_LATEST" "$CUR_LINE"; then
             TARGET_TAG="v${LINE_LATEST}"
         fi
     fi
@@ -782,7 +852,7 @@ choose_target() {
 set_core_tag() {
     local new=$1
     if ! grep -q '^CORE_VERSION=' .env 2>/dev/null; then
-        bad ".env nu are cheia CORE_VERSION: nu pot schimba versiunea ECC."
+        bad '.env has no CORE_VERSION key: cannot change the ECC version.'
         return 1
     fi
     cp -p .env "$UPD_DIR/env-before-tag"
@@ -791,12 +861,12 @@ set_core_tag() {
     if ! ecc_roles_reset || { parse_ref "$CORE_IMAGE" && [ "$REG_TAG" != "$new" ]; }; then
         cat "$UPD_DIR/env-before-tag" >.env
         ecc_roles_reset || true
-        bad "Nu am putut scrie ${new} în CORE_VERSION; .env a rămas cum era."
+        bad 'Could not write %s into CORE_VERSION; .env stayed as it was.' "$new"
         return 1
     fi
     upd_set TAG_FROM "$CUR_TAG"
     upd_set TAG_TO "$new"
-    ok "CORE_VERSION=${CORE_REPO}:${new} în .env (era ${CUR_TAG}); fișierul de dinainte: ${UPD_DIR}/env-before-tag"
+    ok 'CORE_VERSION=%s:%s in .env (it was %s); the file from before: %s' "$CORE_REPO" "$new" "$CUR_TAG" "$UPD_DIR/env-before-tag"
     return 0
 }
 
@@ -806,16 +876,16 @@ check_docker_space() {
     free=$(df -Pk "$d" 2>/dev/null | awk 'NR==2{print $4}') || return 0
     [ -n "$free" ] || return 0
     if [ "$free" -lt "$MIN_DOCKER_FREE_KB" ]; then
-        warn "Pe ${d} sunt libere doar $(human_kb "$free"); imaginile noi pot avea câteva sute de MB."
-        ask_no "Continui totuși?" || return 1
+        warn 'Only %s are free on %s; the new images can take a few hundred MB.' "$(human_kb "$free")" "$d"
+        ask_no 'Continue anyway?' || return 1
     fi
     return 0
 }
 
 show_state_brief() {
     printf '\n'
-    info "Containerele acum:"
-    docker compose ps -a --format 'table {{.Service}}\t{{.State}}\t{{.Status}}' 2>/dev/null | sed 's/^/      /' || true
+    info 'The containers now:'
+    docker compose ps -a --format 'table {{.Service}}\t{{.State}}\t{{.Status}}' 2>/dev/null | indent || true
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -833,7 +903,7 @@ do_rollback() {
     while IFS=$'\t' read -r s ref id ver tag; do
         [ -n "$ref" ] && [ -n "$tag" ] || continue
         if ! docker image inspect "$tag" >/dev/null 2>&1; then
-            bad "Lipsește imaginea de dinainte pentru ${s}: ${tag}"
+            bad 'The image from before is missing for %s: %s' "$s" "$tag"
             missing=1
         fi
     done <"$dir/images.tsv"
@@ -842,67 +912,57 @@ do_rollback() {
         for vol in app db; do
             f="${vol}-${bts}.tar.gz"
             if [ ! -f "$bdir/$bts/$f" ]; then
-                bad "Lipsește arhiva ${bdir}/${bts}/${f}"
+                bad 'The archive %s is missing.' "$bdir/$bts/$f"
                 return 1
             fi
-            if ! archive_ok "$bdir/$bts" "$f"; then
-                bad "Arhiva ${bdir}/${bts}/${f} este coruptă."
-                return 1
-            fi
+            spin_run 'Checking %s (gzip and tar)...' "$f" -- archive_ok "$bdir/$bts" "$f" || return 1
         done
-        ok "Arhivele backup-ului ${bts} sunt întregi."
+        ok 'The archives of the backup %s are whole.' "$bts"
     fi
 
     if ecc_any_running; then
         maint_on || true
         maint_wait_quiet 60 || true
     fi
-    info "Opresc ECC..."
-    if ! stack_stop; then
-        bad "Unele containere nu s-au oprit."
-        return 1
-    fi
+    stack_stop || return 1
 
     for f in docker-compose.yml .env; do
         if [ -f "$dir/config/$f" ] && ! cmp -s "$dir/config/$f" "$f"; then
             cp -p "$dir/config/$f" "$f"
-            info "${f}: pus înapoi cum era înainte de actualizare."
+            info '%s: put back as it was before the update.' "$f"
         fi
     done
     if [ -d "$dir/config/docker" ] && ! diff -r -q "$dir/config/docker" docker >/dev/null 2>&1; then
         rm -rf docker
         cp -a "$dir/config/docker" docker
-        info "docker/: pus înapoi cum era înainte de actualizare."
+        info '%s: put back as it was before the update.' 'docker/'
     fi
     if ! ecc_roles_reset; then
-        bad "docker-compose.yml de dinainte nu poate fi citit."
+        bad 'The docker-compose.yml from before cannot be read.'
         return 1
     fi
 
     while IFS=$'\t' read -r s ref id ver tag; do
         [ -n "$ref" ] && [ -n "$tag" ] || continue
         if ! docker tag "$tag" "$ref" >/dev/null 2>&1; then
-            bad "Nu pot pune înapoi imaginea ${ref}."
+            bad 'Cannot put back the image %s.' "$ref"
             return 1
         fi
     done <"$dir/images.tsv"
-    ok "Imaginile de dinainte sunt puse înapoi."
+    ok 'The images from before are back.'
 
     if [ "$with_data" = 1 ]; then
         for vol in app db; do
-            info "Restaurez volumul ${PROJECT}_${vol} din ${bdir}/${bts}/..."
-            if ! volume_restore "$vol" "$bdir/$bts" "${vol}-${bts}.tar.gz"; then
-                bad "Restaurarea volumului ${vol} a eșuat."
-                return 1
-            fi
+            spin_run 'Restoring the volume %s <- %s...' "${PROJECT}_${vol}" "$bdir/$bts/${vol}-${bts}.tar.gz" -- \
+                volume_restore "$vol" "$bdir/$bts" "${vol}-${bts}.tar.gz" || return 1
         done
-        ok "Datele din backup-ul ${bts} sunt restaurate."
+        ok 'The data from the backup %s is restored.' "$bts"
     fi
 
-    info "Pornesc versiunea de dinainte (în mentenanță)..."
+    say 'Starting the version from before (in maintenance)...'
     stack_start_in_maintenance up || return 1
     if [ "$(upd_get "$dir" WAS_MAINT)" = on ]; then
-        info "ECC era în mentenanță înainte de actualizare; rămâne în mentenanță."
+        info 'ECC was in maintenance before the update; it stays in maintenance.'
     else
         maint_finish || return 1
     fi
@@ -912,94 +972,124 @@ do_rollback() {
 # ---------------------------------------------------------------------------------------------
 # apply
 
-# Nothing of the ECC changed: the update stopped before the stack was stopped, or backup.sh
-# started the old stack again after its own failure.
+# abort_update FORMAT [ARGS...]: nothing of the ECC changed. The update stopped before the stack
+# was stopped, or backup.sh started the old stack again after its own failure. The reason goes to
+# history.log in English and to the screen in the chosen language.
 abort_update() {
-    local why=$1
+    local fmt=$1 why_en why
+    shift
+    # shellcheck disable=SC2059 # the format is the message
+    printf -v why_en -- "$fmt" "$@"
+    why=$(t "$fmt" "$@")
     HANDLING=1
     PHASE=aborted
+    _ui_spin_kill
     if [ -n "$UPD_DIR" ] && [ -f "$UPD_DIR/images.tsv" ]; then
         # The version chosen in .env goes back too: nothing of it reached the ECC.
         if [ -f "$UPD_DIR/env-before-tag" ] && ! cmp -s "$UPD_DIR/env-before-tag" .env; then
-            cat "$UPD_DIR/env-before-tag" >.env && info ".env pus înapoi cum era (CORE_VERSION)."
+            cat "$UPD_DIR/env-before-tag" >.env && info '.env is back as it was (CORE_VERSION).'
         fi
         repoint_running "$UPD_DIR"
         drop_rollback_tags "$TS"
         upd_set STATUS aborted
-        upd_set ABORTED "$why"
+        upd_set ABORTED "$why_en"
     fi
-    ecc_log "update ${TS}: oprită (${why}); ECC neschimbat"
-    warn "Actualizarea s-a oprit (${why}). ECC rulează ca înainte${OLD_VERSION:+, versiunea ${OLD_VERSION}}."
+    ecc_log "update ${TS}: stopped (${why_en}); ECC unchanged"
+    if [ -n "$OLD_VERSION" ]; then
+        warn 'The update stopped (%s). ECC runs as before, version %s.' "$why" "$OLD_VERSION"
+    else
+        warn 'The update stopped (%s). ECC runs as before.' "$why"
+    fi
+    lang_hint
+    ui_summary
 }
 
-# After the stack was stopped for the update. Keeps the ECC in maintenance, says what failed and
-# offers the rollback. Ends the script with 1.
+# The update was started by the package of before the languages (it spoke Romanian, so this one
+# goes on in Romanian): the next commands speak English unless the client keeps Romanian. Said at
+# every end but a failure, where it would hide what matters.
+lang_hint() {
+    [ "${UI_LANG_FROM:-}" != resume ] ||
+        info 'From this version the messages are in English by default; to keep Romanian: %s' 'sudo ./bin/lang.sh ro'
+}
+
+# fail_update FORMAT [ARGS...]: after the stack was stopped for the update. Keeps the ECC in
+# maintenance, says what failed and offers the rollback. Ends the script with 1.
 fail_update() {
-    local what=$1 choice=no
+    local fmt=$1 what_en what choice=no wd=0
+    shift
+    # shellcheck disable=SC2059 # the format is the message
+    printf -v what_en -- "$fmt" "$@"
+    what=$(t "$fmt" "$@")
     HANDLING=1
     PHASE=failed
+    _ui_spin_kill
     printf '\n'
-    bad "Actualizarea a eșuat la: ${what}."
+    bad 'The update failed at: %s.' "$what"
     upd_set STATUS failed
-    upd_set FAILED_AT "$what"
-    ecc_log "update ${TS}: EȘUAT la ${what} (ECC ${OLD_VERSION:-?} → ${NEW_VERSION:-?})"
+    upd_set FAILED_AT "$what_en"
+    ecc_log "update ${TS}: FAILED at ${what_en} (ECC ${OLD_VERSION:-?} → ${NEW_VERSION:-?})"
     if ctr_running "$KV_SVC"; then maint_on >/dev/null 2>&1 || true; fi
     show_state_brief
-    info "Diagnostic complet: sudo ./bin/diag.sh"
+    info 'Full diagnosis: %s' 'sudo ./bin/diag.sh'
     printf '\n'
     if [ -n "$BACKUP_TS" ] && [ -z "$MAINT_ENDED_AT" ]; then
-        info "ECC nu a primit nicio cerere de la backup (a stat în mentenanță): revenirea nu pierde nimic."
-        if ask_yes "Revin la versiunea de dinainte (ECC ${OLD_VERSION:-?}: imaginile, configurația și datele din backup-ul ${BACKUP_TS})?"; then choice=data; fi
+        info 'ECC took no request since the backup (it stayed in maintenance): going back loses nothing.'
+        if ask_yes 'Go back to the version from before (ECC %s: the images, the configuration and the data from the backup %s)?' \
+            "${OLD_VERSION:-?}" "$BACKUP_TS"; then choice=data; fi
     elif [ -n "$BACKUP_TS" ]; then
-        warn "ECC a ieșit din mentenanță la ${MAINT_ENDED_AT} și a putut primi cereri; restaurarea backup-ului ${BACKUP_TS} le pierde."
-        if ask_no "Revin la versiunea de dinainte (ECC ${OLD_VERSION:-?}), cu datele din backup-ul ${BACKUP_TS}?"; then choice=data; fi
+        warn 'ECC left maintenance at %s and could take requests; restoring the backup %s loses them.' "$MAINT_ENDED_AT" "$BACKUP_TS"
+        if ask_no 'Go back to the version from before (ECC %s), with the data from the backup %s?' "${OLD_VERSION:-?}" "$BACKUP_TS"; then
+            choice=data
+        fi
     else
-        warn "Fără backup, revenirea pune înapoi imaginile și configurația, nu și datele."
-        if ask_yes "Revin la imaginile de dinainte (ECC ${OLD_VERSION:-?})?"; then choice=images; fi
+        warn 'Without a backup, going back puts back the images and the configuration, not the data.'
+        if ask_yes 'Go back to the images from before (ECC %s)?' "${OLD_VERSION:-?}"; then choice=images; fi
     fi
     if [ "$choice" = no ]; then
-        warn "ECC rămâne în mentenanță, cu versiunea nouă pornită pe jumătate sau oprită."
-        info "Mai târziu: sudo ./bin/update.sh rollback ${TS}   sau, după remediere: sudo ./bin/update.sh maintenance off"
+        warn 'ECC stays in maintenance, with the new version half started or stopped.'
+        info 'Later: %s   or, after a fix: %s' "sudo ./bin/update.sh rollback ${TS}" 'sudo ./bin/update.sh maintenance off'
+        ui_summary
         exit 1
     fi
-    step "Rollback"
+    step 'Rollback'
     trap '' INT
-    local wd=0
-    [ "$choice" = data ] && wd=1
+    if [ "$choice" = data ]; then wd=1; fi
     if do_rollback "$UPD_DIR" "$wd"; then
         upd_set STATUS rolled-back
         ecc_log "update ${TS}: rollback OK, ECC ${OLD_VERSION:-?}"
-        ok "ECC rulează din nou versiunea de dinainte (${OLD_VERSION:-?})."
-        info "Pachetul (scripturile) rămâne la versiunea nouă; configurația ECC este cea de dinainte."
-        info "Pentru suport (support@fiscalpartner.md): ieșirea de mai sus și ${ECC_HISTORY}"
+        ok 'ECC runs the version from before again (%s).' "${OLD_VERSION:-?}"
+        info 'The package (the scripts) stays at the new version; the ECC configuration is the one from before.'
+        info 'For support (%s): the output above and %s' 'support@fiscalpartner.md' "$ECC_HISTORY"
     else
         upd_set STATUS rollback-failed
-        ecc_log "update ${TS}: rollback EȘUAT"
-        bad "Rollback-ul nu a reușit; ECC rămâne oprit sau în mentenanță."
-        info "Diagnostic: sudo ./bin/diag.sh   Ajutor: support@fiscalpartner.md"
+        ecc_log "update ${TS}: rollback FAILED"
+        bad 'The rollback did not succeed; ECC stays stopped or in maintenance.'
+        info 'Diagnosis: %s   Help: %s' 'sudo ./bin/diag.sh' 'support@fiscalpartner.md'
     fi
+    ui_summary
     exit 1
 }
 
 apply_exit() {
     local rc=$?
+    _ui_spin_kill
     if [ "$HANDLING" = 0 ]; then
         case "$PHASE" in
-            prepare | backup) abort_update "întreruptă (cod ${rc})" ;;
+            prepare | backup) abort_update 'interrupted (code %s)' "$rc" ;;
             stopping)
                 HANDLING=1
-                warn "Întreruptă în timpul opririi; pornesc ECC din nou, neschimbat..."
+                warn 'Interrupted while stopping; starting ECC again, unchanged...'
                 stack_start_in_maintenance start && maint_finish || true
-                abort_update "întreruptă în timpul opririi (cod ${rc})"
+                abort_update 'interrupted while stopping (code %s)' "$rc"
                 ;;
-            stopped | starting | checked | finishing) fail_update "o eroare neașteptată (cod ${rc})" ;;
+            stopped | starting | checked | finishing) fail_update 'an unexpected error (code %s)' "$rc" ;;
         esac
     fi
     tmp_clean
 }
 
 cmd_apply() {
-    local resumed=0 pkg_rc=0 pkg_line="" before s t0 tdown=0 keep=0 do_backup=1
+    local resumed=0 pkg_rc=0 before s t0 tdown=0 keep=0 do_backup=1 now secs name steps i
     load_stack
     ecc_lock
     tmp_init
@@ -1009,6 +1099,17 @@ cmd_apply() {
     if [ -n "${ECC_UPDATE_TS:-}" ] && [ -d "$UPDATES_DIR/$ECC_UPDATE_TS" ]; then
         TS=$ECC_UPDATE_TS
         resumed=1
+        # The time and the steps of the older version of this script, for the durations at the end.
+        if [[ "${ECC_UPDATE_T0:-}" =~ ^[0-9]+$ ]]; then
+            printf -v now '%(%s)T' -1
+            SECONDS=$((now - ECC_UPDATE_T0))
+            UI_T0=0
+        fi
+        while IFS=$'\t' read -r secs name; do
+            [ -n "$name" ] || continue
+            UI_STEP_NAMES+=("$name")
+            UI_STEP_SECS+=("$secs")
+        done <<<"${ECC_UPDATE_STEPS:-}"
     else
         TS=$(date +%Y%m%d-%H%M%S)
         while [ -e "$UPDATES_DIR/$TS" ]; do
@@ -1016,169 +1117,181 @@ cmd_apply() {
             TS=$(date +%Y%m%d-%H%M%S)
         done
     fi
-    unset ECC_UPDATE_TS
+    unset ECC_UPDATE_TS ECC_UPDATE_T0 ECC_UPDATE_STEPS
     UPD_DIR="$UPDATES_DIR/$TS"
 
-    printf '\n%sECC: actualizare%s  (%s, %s)\n' "$C_BLD" "$C_RST" "$(hostname 2>/dev/null || echo '?')" "$(date '+%Y-%m-%d %H:%M')"
+    ui_title 'ECC: update'
     if [ "$(ctr_state "$PREPARE_SVC")" = running ]; then
-        die "core-prepare rulează: o migrare a bazei de date este în curs. Așteptați să se termine (sudo ./bin/diag.sh watch), apoi rulați din nou." 1
+        die 'core-prepare runs: a database migration is in progress. Wait until it ends (%s), then run this again.' 'sudo ./bin/diag.sh watch'
     fi
 
     PHASE=prepare
     if [ "$resumed" = 0 ]; then
-        step "1. Starea de acum, pentru rollback"
+        step '1. The state now, for the rollback'
+        # About 30 docker calls (10-15 s): the live line shows it is working.
+        spin_start 'Saving the state now: the configuration and the images that run...'
         snapshot_state
-        ok "Salvată în ${UPD_DIR}/ (ECC ${OLD_VERSION:-?}; imaginile care rulează sunt păstrate ca ecc-rollback/${PROJECT})."
+        spin_stop -
+        ok 'Saved in %s/ (ECC %s; the images that run are kept as ecc-rollback/%s).' "$UPD_DIR" "${OLD_VERSION:-?}" "$PROJECT"
     else
         OLD_VERSION=$(upd_get "$UPD_DIR" OLD_VERSION)
-        info "Continui actualizarea ${TS} cu versiunea nouă a scriptului."
+        info 'Continuing the update %s with the new version of the script.' "$TS"
     fi
 
     if [ "$SKIP_GIT" = 0 ]; then
-        step "2. Pachetul (GitHub)"
-        pkg_line=$("$ROOT/bin/git-update.sh" --short 2>&1) || pkg_rc=$?
-        pkg_line=$(printf '%s\n' "$pkg_line" | tail -n 1)
+        step '2. The package (GitHub)'
+        spin_start 'Asking GitHub about the package...'
+        pkg_short || pkg_rc=$?
+        spin_stop -
         case "$pkg_rc" in
-            0) ok "$pkg_line" ;;
-            3) info "$pkg_line" ;;
+            0) ok '%s' "$PKG_LINE" ;;
+            3) info '%s' "$PKG_LINE" ;;
             10)
-                warn "$pkg_line"
+                warn '%s' "$PKG_LINE"
                 before=$(git_head)
                 if "$ROOT/bin/git-update.sh"; then
                     if [ "$(git_head)" != "$before" ]; then
                         upd_set GIT_NEW "$(git_head)"
-                        info "Continui cu versiunea nouă a acestui script..."
+                        info 'Continuing with the new version of this script...'
+                        _ui_spin_kill
+                        _ui_step_close
+                        steps=""
+                        for i in "${!UI_STEP_NAMES[@]}"; do steps+="${UI_STEP_SECS[$i]}"$'\t'"${UI_STEP_NAMES[$i]}"$'\n'; done
+                        printf -v now '%(%s)T' -1
                         tmp_clean
                         trap - EXIT INT TERM
-                        export ECC_UPDATE_TS="$TS"
-                        exec "$SELF" apply --skip-git "${CMD_ARGS[@]}"
+                        export ECC_UPDATE_TS="$TS" ECC_UPDATE_T0=$((now - SECONDS + UI_T0)) ECC_UPDATE_STEPS="$steps"
+                        exec "$SELF" apply --skip-git ${CMD_ARGS[@]+"${CMD_ARGS[@]}"}
                     fi
-                elif ! ask_yes "Pachetul nu a fost actualizat (vedeți mai sus). Continui cu imaginile ECC?"; then
-                    abort_update "pachetul nu a putut fi actualizat"
+                elif ! ask_yes 'The package was not updated (see above). Continue with the ECC images?'; then
+                    abort_update 'the package could not be updated'
                     exit 1
                 fi
                 ;;
             *)
-                warn "$pkg_line"
-                if ! ask_yes "Pachetul nu poate fi verificat. Continui cu imaginile ECC?"; then
-                    abort_update "pachetul nu a putut fi verificat"
+                warn '%s' "$PKG_LINE"
+                if ! ask_yes 'The package cannot be checked. Continue with the ECC images?'; then
+                    abort_update 'the package could not be checked'
                     exit 1
                 fi
                 ;;
         esac
     fi
 
-    step "3. Versiunea ECC"
+    step '3. The ECC version'
     if ! choose_target; then
-        abort_update "versiunea cerută nu poate fi folosită"
+        abort_update 'the requested version cannot be used'
         exit 1
     fi
     if [ -n "$TARGET_TAG" ] && ! set_core_tag "$TARGET_TAG"; then
-        abort_update "CORE_VERSION nu a putut fi schimbat"
+        abort_update 'CORE_VERSION could not be changed'
         exit 1
     fi
 
-    step "4. Imaginile noi (ECC rulează în continuare)"
+    step '4. The new images (ECC keeps running)'
     if ! check_docker_space; then
-        abort_update "puțin spațiu pe disc"
+        abort_update 'little space on the disk'
         exit 1
     fi
-    info "Descarc din ${REGISTRY_DOMAIN:-registry}..."
-    if ! docker compose pull -q >"$TMPD/pull.log" 2>&1; then
-        bad "Descărcarea imaginilor a eșuat:"
-        tail -n 6 "$TMPD/pull.log" | sed 's/^/      /'
-        abort_update "descărcarea imaginilor a eșuat"
+    spin_start 'Pulling the images from %s...' "${REGISTRY_DOMAIN:-registry}"
+    if ! docker compose pull -q >"$TMPD/pull.log" 2>&1 </dev/null; then
+        spin_stop bad 'Pulling the images failed:'
+        tail -n 6 "$TMPD/pull.log" | indent
+        abort_update 'pulling the images failed'
         exit 1
     fi
-    ok "Imaginile sunt descărcate."
+    spin_stop ok 'The images are pulled.'
+    # About 30 docker calls (10-15 s): the live line shows it is working.
+    spin_start 'Comparing the new images with what runs now...'
     detect_changes
+    spin_stop ok
     if [ "${#CHANGED[@]}" -eq 0 ]; then
-        ok "Nimic de aplicat: fiecare serviciu rulează deja imaginea și configurația de acum. ECC nu a fost oprit."
+        ok 'Nothing to apply: each service already runs the current image and configuration. ECC was not stopped.'
         [ -z "$NEXT_LINE" ] || [ -n "$TARGET_TAG" ] ||
-            info "Linia nouă ${NEXT_LINE} rămâne disponibilă: sudo ./bin/update.sh apply --to v${NEXT_LINE}"
+            info 'The new line %s stays available: %s' "$NEXT_LINE" "sudo ./bin/update.sh apply --to v${NEXT_LINE}"
         drop_rollback_tags "$TS"
         rm -rf "${UPD_DIR:?}"
         PHASE="done"
-        ecc_log "update: nimic de aplicat, ECC ${OLD_VERSION:-?}${NEXT_LINE:+ (linia nouă ${NEXT_LINE} neaplicată)}"
+        ecc_log "update: nothing to apply, ECC ${OLD_VERSION:-?}${NEXT_LINE:+ (the new line ${NEXT_LINE} not applied)}"
+        lang_hint
+        ui_summary
         exit 0
     fi
     NEW_VERSION=$(img_version "$CORE_IMAGE" || true)
     upd_set NEW_VERSION "$NEW_VERSION"
 
-    step "5. Ce se schimbă"
+    step '5. What changes'
     if [ -n "$NEW_VERSION" ] && [ "$NEW_VERSION" != "$OLD_VERSION" ]; then
-        info "ECC ${OLD_VERSION:-?} → ${NEW_VERSION}${TARGET_TAG:+ (CORE_VERSION ${CUR_TAG} → ${TARGET_TAG})}"
+        info '%s' "ECC ${OLD_VERSION:-?} → ${NEW_VERSION}${TARGET_TAG:+ (CORE_VERSION ${CUR_TAG} → ${TARGET_TAG})}"
     fi
-    for s in "${CHANGED[@]}"; do info "${s}: ${REASON[$s]}"; done
-    if ! ecc_any_running && ! ask_yes "ECC nu rulează acum. Îl actualizez și îl pornesc?"; then
-        abort_update "ECC nu rula și nu l-am pornit"
+    for s in "${CHANGED[@]}"; do info '%s: %s' "$s" "${REASON[$s]}"; done
+    if ! ecc_any_running && ! ask_yes 'ECC does not run now. Update it and start it?'; then
+        abort_update 'ECC did not run and was not started'
         exit 0
     fi
     if [ "$NO_BACKUP" = 1 ]; then
         do_backup=0
-        warn "Fără backup (--no-backup): la o eroare se poate reveni la imaginile vechi, nu și la datele de dinainte."
-    elif ! ask_yes "Fac backup înainte (recomandat: la o eroare se revine fără pierderi)?"; then
+        warn 'No backup (--no-backup): on an error the old images can come back, not the data from before.'
+    elif ! ask_yes 'Make a backup first (recommended: on an error it goes back without losses)?'; then
         do_backup=0
     fi
     printf '\n'
     if [ "$do_backup" = 1 ]; then
-        info "Urmează: backup în ${BACKUP_DIR}/${TS}/, pornirea versiunii noi în mentenanță (migrarea bazei de date, serviciile), verificări, ieșirea din mentenanță."
+        info 'Next: a backup in %s/, the new version started in maintenance (the database migration, the services), checks, the end of maintenance.' "${BACKUP_DIR}/${TS}"
     else
-        info "Urmează: oprirea, pornirea versiunii noi în mentenanță (migrarea bazei de date, serviciile), verificări, ieșirea din mentenanță."
+        info 'Next: the stop, the new version started in maintenance (the database migration, the services), checks, the end of maintenance.'
     fi
-    info "ECC nu primește cereri (răspunde 503) pe durata lor, de obicei câteva minute."
-    if ! ask_yes "Pornesc actualizarea acum?"; then
-        abort_update "oprită înainte de a începe"
+    info 'ECC takes no requests (it answers 503) while they run, usually a few minutes.'
+    if ! ask_yes 'Start the update now?'; then
+        abort_update 'stopped before it began'
         exit 0
     fi
 
     t0=$SECONDS
     if [ "$do_backup" = 1 ]; then
-        step "6. Backup (ECC intră în mentenanță și se oprește)"
+        step '6. Backup (ECC enters maintenance and stops)'
         PHASE=backup
         if ! ECC_BACKUP_TIMESTAMP="$TS" "$ROOT/bin/backup.sh" --leave-stopped -d "$BACKUP_DIR"; then
-            bad "Backup-ul nu a reușit; actualizarea NU a început."
-            abort_update "backup-ul a eșuat"
+            bad 'The backup did not succeed; the update did NOT begin.'
+            abort_update 'the backup failed'
             exit 1
         fi
         BACKUP_TS=$TS
         upd_set BACKUP_TS "$TS"
         upd_set BACKUP_DIR "$(cd "$BACKUP_DIR" && pwd)"
     else
-        step "6. Mentenanță și oprire (fără backup)"
+        step '6. Maintenance and stop (no backup)'
         PHASE=stopping
         if ecc_any_running; then
-            maint_on || warn "Nu am putut pune ECC în mentenanță; îl opresc direct."
-            maint_wait_quiet "${ECC_QUIET_TIMEOUT:-180}" || info "Continui: la oprire fiecare serviciu mai are 60 s să termine."
+            maint_on || warn 'Could not put ECC into maintenance; stopping it directly.'
+            maint_wait_quiet "${ECC_QUIET_TIMEOUT:-180}" || info 'Going on: at the stop each service still has 60 s to finish.'
         fi
         if ! stack_stop; then
-            bad "Unele containere nu s-au oprit."
             HANDLING=1
             stack_start_in_maintenance start && maint_finish || true
-            abort_update "ECC nu s-a oprit"
+            abort_update 'ECC did not stop'
             exit 1
         fi
-        ok "ECC este oprit."
     fi
     PHASE=stopped
     upd_set STATUS applying
 
-    step "7. Pornesc versiunea nouă (în mentenanță)"
+    step '7. Starting the new version (in maintenance)'
     PHASE=starting
-    stack_start_in_maintenance up || fail_update "pornirea versiunii noi"
+    stack_start_in_maintenance up || fail_update 'starting the new version'
     NEW_VERSION=$(running_version)
     upd_set NEW_VERSION "$NEW_VERSION"
-    ok "ECC ${NEW_VERSION:-nou} rulează în mentenanță și a trecut verificările."
+    ok 'ECC %s runs in maintenance and passed the checks.' "${NEW_VERSION:-?}"
 
-    step "8. Ieșirea din mentenanță"
+    step '8. The end of maintenance'
     PHASE=checked
     if [ "$(upd_get "$UPD_DIR" WAS_MAINT)" = on ]; then
-        info "ECC era în mentenanță înainte de actualizare; rămâne în mentenanță."
+        info 'ECC was in maintenance before the update; it stays in maintenance.'
         keep=1
     elif [ "$KEEP_MAINT" = 1 ]; then
-        info "ECC rămâne în mentenanță (--keep-maintenance)."
+        info 'ECC stays in maintenance (--keep-maintenance).'
         keep=1
-    elif ! ask_yes "Scot ECC din mentenanță acum?"; then
+    elif ! ask_yes 'Take ECC out of maintenance now?'; then
         keep=1
     fi
     if [ "$keep" = 1 ]; then
@@ -1186,25 +1299,28 @@ cmd_apply() {
     else
         PHASE=finishing
         tdown=$((SECONDS - t0))
-        maint_finish || fail_update "verificările de după ieșirea din mentenanță"
+        maint_finish || fail_update 'the checks after the end of maintenance'
         upd_set MAINT_ENDED_AT "$MAINT_ENDED_AT"
     fi
 
     PHASE="done"
     upd_set STATUS ok
     upd_set FINISHED "$(date '+%Y-%m-%d %H:%M:%S %z')"
-    ecc_log "update ${TS}: OK, ECC ${OLD_VERSION:-?} → ${NEW_VERSION:-?}${BACKUP_TS:+, backup ${BACKUP_TS}}, $(fmt_dur $((SECONDS - t0)))"
+    ecc_log "update ${TS}: OK, ECC ${OLD_VERSION:-?} → ${NEW_VERSION:-?}${BACKUP_TS:+, backup ${BACKUP_TS}}, $(en_dur $((SECONDS - t0)))"
     prune_rollbacks
 
-    step "Gata"
-    ok "ECC ${OLD_VERSION:-?} → ${NEW_VERSION:-?}."
+    ui_head 'Done'
+    ok 'Updated: ECC %s → %s.' "${OLD_VERSION:-?}" "${NEW_VERSION:-?}"
     if [ "$keep" = 1 ]; then
-        warn "ECC este încă în mentenanță. După verificare: sudo ./bin/update.sh maintenance off"
+        warn 'ECC is still in maintenance. After checking it: %s' 'sudo ./bin/update.sh maintenance off'
     else
-        info "ECC nu a primit cereri $(fmt_dur "$tdown")."
+        _ui_dur "$tdown"
+        info 'ECC took no requests for %s.' "$UI_DUR"
     fi
-    [ -z "$BACKUP_TS" ] || info "Backup: ${BACKUP_DIR}/${BACKUP_TS}/"
-    info "Dacă observați o problemă: sudo ./bin/update.sh rollback   (revine la ${OLD_VERSION:-versiunea de dinainte})"
+    [ -z "$BACKUP_TS" ] || info 'Backup: %s/' "${BACKUP_DIR}/${BACKUP_TS}"
+    info 'If you see a problem: %s   (it goes back to %s)' 'sudo ./bin/update.sh rollback' "${OLD_VERSION:-?}"
+    lang_hint
+    ui_summary
     exit 0
 }
 
@@ -1230,11 +1346,11 @@ maint_ended_since() {
 
 cmd_rollback() {
     local ts=${POS[0]:-} dir st old new bts bdir wd=0 d safety=""
-    [ "${#POS[@]}" -le 1 ] || die "rollback primește cel mult o dată-oră." 64
+    [ "${#POS[@]}" -le 1 ] || die_code 64 'rollback takes at most one date-time.'
     load_stack
     ecc_lock
     tmp_init
-    trap tmp_clean EXIT
+    trap '_ui_spin_kill; tmp_clean' EXIT
     if [ -z "$ts" ]; then
         while read -r d; do
             case "$(upd_get "$UPDATES_DIR/$d" STATUS)" in
@@ -1244,10 +1360,10 @@ cmd_rollback() {
                     ;;
             esac
         done < <(ls -1 "$UPDATES_DIR" 2>/dev/null | grep -E '^[0-9]{8}-[0-9]{6}$' | sort -r || true)
-        [ -n "$ts" ] || die "nu găsesc nicio actualizare de anulat (vedeți: ./bin/update.sh history)." 1
+        [ -n "$ts" ] || die 'Found no update to undo (see: %s).' './bin/update.sh history'
     fi
     dir="$UPDATES_DIR/$ts"
-    [ -f "$dir/info.env" ] || die "nu găsesc actualizarea ${ts} în ${UPDATES_DIR}/ (vedeți: ./bin/update.sh history)." 1
+    [ -f "$dir/info.env" ] || die 'Cannot find the update %s in %s/ (see: %s).' "$ts" "$UPDATES_DIR" './bin/update.sh history'
     UPD_DIR=$dir
     TS=$ts
     st=$(upd_get "$dir" STATUS)
@@ -1256,54 +1372,60 @@ cmd_rollback() {
     bts=$(upd_get "$dir" BACKUP_TS)
     bdir=$(upd_get "$dir" BACKUP_DIR)
     case "$st" in
-        rolled-back) die "actualizarea ${ts} a fost deja anulată." 1 ;;
-        aborted | started) die "actualizarea ${ts} nu a schimbat ECC (stare: ${st})." 1 ;;
+        rolled-back) die 'The update %s was already undone.' "$ts" ;;
+        aborted | started) die 'The update %s did not change ECC (state: %s).' "$ts" "$st" ;;
     esac
 
-    step "Rollback la starea de dinainte de actualizarea $(ts_human "$ts")"
-    info "Atunci: ECC ${old:-?} → ${new:-?}, stare: ${st}. Acum rulează: $(running_version)"
+    ui_title 'ECC: rollback'
+    step 'Rollback to before the update of %s' "$(ts_human "$ts")"
+    info 'Then: ECC %s → %s, state: %s. Now runs: %s' "${old:-?}" "${new:-?}" "$st" "$(running_version)"
     if [ -n "$bts" ] && [ -f "$bdir/$bts/db-${bts}.tar.gz" ]; then
         if [ "$st" != ok ] && [ -z "$(upd_get "$dir" MAINT_ENDED_AT)" ] && [ "$(maint_state)" != off ] &&
             ! maint_ended_since "$bts"; then
-            info "ECC nu a ieșit din mentenanță după backup-ul ${bts}: restaurarea datelor nu pierde nimic."
-            if ask_yes "Restaurez și datele din backup-ul ${bts}?"; then wd=1; fi
+            info 'ECC did not leave maintenance after the backup %s: restoring the data loses nothing.' "$bts"
+            if ask_yes 'Restore the data from the backup %s too?' "$bts"; then wd=1; fi
         else
-            warn "Restaurarea datelor din backup-ul ${bts} PIERDE tot ce s-a înregistrat în ECC după $(ts_human "$bts")."
-            if ask_no "Restaurez și datele din backup-ul ${bts}?"; then wd=1; fi
+            warn 'Restoring the data from the backup %s LOSES everything recorded in ECC after %s.' "$bts" "$(ts_human "$bts")"
+            if ask_no 'Restore the data from the backup %s too?' "$bts"; then wd=1; fi
         fi
     else
-        warn "Backup-ul acestei actualizări nu există: revin doar la imagini și la configurație."
+        warn 'The backup of this update does not exist: going back to the images and the configuration only.'
     fi
-    [ "$wd" = 1 ] || warn "Fără date, versiunea veche pornește pe baza de date lăsată de cea nouă; dacă nu pornește, restaurați un backup (./bin/restore.sh)."
-    if ! ask_yes "Revin acum la ECC ${old:-de dinainte}? ECC nu primește cereri câteva minute."; then
-        info "Nu am schimbat nimic."
+    [ "$wd" = 1 ] ||
+        warn 'Without the data, the old version starts on the database the new one left; if it does not start, restore a backup (%s).' './bin/restore.sh'
+    if ! ask_yes 'Go back now to ECC %s? ECC takes no requests for a few minutes.' "${old:-?}"; then
+        info 'Nothing was changed.'
         return 0
     fi
-    if [ "$wd" = 1 ] && ask_yes "Fac întâi un backup al stării de acum?"; then
+    if [ "$wd" = 1 ] && ask_yes 'Make a backup of the current state first?'; then
         safety=$(date +%Y%m%d-%H%M%S)
         while [ -e "${BACKUP_DIR}/${safety}" ]; do
             sleep 1
             safety=$(date +%Y%m%d-%H%M%S)
         done
+        step 'Backup of the current state'
         if ! ECC_BACKUP_TIMESTAMP="$safety" "$ROOT/bin/backup.sh" --leave-stopped -d "$BACKUP_DIR"; then
             safety=""
-            ask_no "Backup-ul nu a reușit. Continui rollback-ul fără el?" || die "rollback oprit; ECC rulează ca înainte." 1
+            ask_no 'The backup did not succeed. Continue the rollback without it?' || die 'Rollback stopped; ECC runs as before.'
         fi
     fi
+    step 'Rollback'
     trap '' INT
     if do_rollback "$dir" "$wd"; then
         upd_set STATUS rolled-back
-        if [ "$wd" = 1 ]; then d=", date din backup-ul ${bts}"; else d=", fără date"; fi
-        ecc_log "rollback ${ts}: OK, ECC ${new:-?} → ${old:-?}${d}${safety:+, starea de dinainte: backup ${safety}}"
-        ok "ECC rulează versiunea de dinainte de actualizarea ${ts} (${old:-?})."
-        [ -z "$safety" ] || info "Starea de dinainte de rollback: backup ${BACKUP_DIR}/${safety}/"
+        if [ "$wd" = 1 ]; then d=", data from the backup ${bts}"; else d=", no data"; fi
+        ecc_log "rollback ${ts}: OK, ECC ${new:-?} → ${old:-?}${d}${safety:+, the state before: backup ${safety}}"
+        ok 'ECC runs the version from before the update %s (%s).' "$ts" "${old:-?}"
+        [ -z "$safety" ] || info 'The state before the rollback: backup %s/' "${BACKUP_DIR}/${safety}"
+        ui_summary
         return 0
     fi
     upd_set STATUS rollback-failed
-    ecc_log "rollback ${ts}: EȘUAT"
-    bad "Rollback-ul nu a reușit; ECC rămâne oprit sau în mentenanță."
-    [ -z "$safety" ] || info "Starea de dinainte de rollback: backup ${BACKUP_DIR}/${safety}/ (./bin/restore.sh)"
-    info "Diagnostic: sudo ./bin/diag.sh   Ajutor: support@fiscalpartner.md"
+    ecc_log "rollback ${ts}: FAILED"
+    bad 'The rollback did not succeed; ECC stays stopped or in maintenance.'
+    [ -z "$safety" ] || info 'The state before the rollback: backup %s/ (%s)' "${BACKUP_DIR}/${safety}" './bin/restore.sh'
+    info 'Diagnosis: %s   Help: %s' 'sudo ./bin/diag.sh' 'support@fiscalpartner.md'
+    ui_summary
     return 1
 }
 
@@ -1312,66 +1434,72 @@ cmd_rollback() {
 
 maint_status() {
     local m holders
+    # A live line under the results: the API and Redis are asked inside their containers (5-10 s).
+    spin_start 'Reading the maintenance state, the API and the background services...'
     m=$(maint_state)
     case "$m" in
-        on) warn "ECC este în mentenanță: cererile primesc 503." ;;
-        off) ok "ECC nu este în mentenanță." ;;
-        *) info "Starea mentenanței nu poate fi citită: Redis (${KV_SVC}) nu rulează sau nu răspunde." ;;
+        on) warn 'ECC is in maintenance: requests get 503.' ;;
+        off) ok 'ECC is not in maintenance.' ;;
+        *) info 'The maintenance state cannot be read: Redis (%s) does not run or does not answer.' "$KV_SVC" ;;
     esac
     if ctr_running "$HTTP_SVC"; then
-        info "API: /api/health $(http_health); API-ul de casă (/api/sp/v1/status) $(http_pos_status), 503 înseamnă mentenanță."
+        info 'API: /api/health %s; the POS API (/api/sp/v1/status) %s, 503 means maintenance.' "$(http_health)" "$(http_pos_status)"
     else
-        info "API-ul (${HTTP_SVC}) nu rulează."
+        info 'The API (%s) does not run.' "$HTTP_SVC"
     fi
     holders=$(leader_holders | tr '\n' ' ')
     holders=${holders% }
     if [ -n "$holders" ]; then
-        info "Servicii de fundal în lucru: ${holders}"
+        info 'Background services at work: %s' "$holders"
     else
-        info "Niciun serviciu de fundal nu lucrează."
+        info 'No background service is at work.'
     fi
-    [ "$(ctr_state "$PREPARE_SVC")" != running ] || warn "core-prepare rulează: migrarea bazei de date este în curs."
+    [ "$(ctr_state "$PREPARE_SVC")" != running ] || warn 'core-prepare runs: the database migration is in progress.'
+    spin_stop -
 }
 
 cmd_maintenance() {
     local sub=${POS[0]:-status}
-    [ "${#POS[@]}" -le 1 ] || die "maintenance on|off|status" 64
+    [ "${#POS[@]}" -le 1 ] || die_code 64 'Use: %s' 'maintenance on|off|status'
     load_stack
     case "$sub" in
         status)
-            step "Mentenanța ECC"
+            step 'ECC maintenance'
             maint_status
             ;;
         on)
             ecc_lock
-            step "ECC intră în mentenanță"
+            step 'ECC enters maintenance'
             maint_on || exit 1
             maint_wait_quiet "${ECC_QUIET_TIMEOUT:-180}" || true
             ecc_log "maintenance on"
-            info "Ieșire din mentenanță: sudo ./bin/update.sh maintenance off"
+            info 'To end the maintenance: %s' 'sudo ./bin/update.sh maintenance off'
+            step_end
             ;;
         off)
             ecc_lock
-            step "ECC iese din mentenanță"
+            step 'ECC leaves maintenance'
             if [ "$(maint_state)" = off ]; then
-                ok "ECC nu este în mentenanță."
+                ok 'ECC is not in maintenance.'
                 return 0
             fi
             if ! maint_finish; then
-                ecc_log "maintenance off: verificările au EȘUAT"
+                ecc_log "maintenance off: the checks FAILED"
+                step_end
                 exit 1
             fi
             ecc_log "maintenance off"
+            step_end
             ;;
-        *) die "maintenance on|off|status" 64 ;;
+        *) die_code 64 'Use: %s' 'maintenance on|off|status' ;;
     esac
 }
 
 cmd_history() {
     local n=${POS[0]:-20}
-    [[ "$n" =~ ^[0-9]+$ ]] || die "history N: N este un număr." 64
+    [[ "$n" =~ ^[0-9]+$ ]] || die_code 64 'history N: N is a number.'
     if [ ! -f "$ECC_HISTORY" ]; then
-        info "Nicio operație înregistrată încă (${ECC_HISTORY})."
+        info 'No operation recorded yet (%s).' "$ECC_HISTORY"
         return 0
     fi
     tail -n "$n" "$ECC_HISTORY"
@@ -1384,13 +1512,13 @@ main() {
     case "$CMD" in
         help) usage ;;
         check)
-            [ "${#POS[@]}" -eq 0 ] || die "check nu primește argumente: ${POS[*]}" 64
-            trap tmp_clean EXIT
+            [ "${#POS[@]}" -eq 0 ] || die_code 64 'check takes no arguments: %s' "${POS[*]}"
+            trap '_ui_spin_kill; tmp_clean' EXIT
             cmd_check || rc=$?
             exit "$rc"
             ;;
         apply)
-            [ "${#POS[@]}" -eq 0 ] || die "apply nu primește argumente: ${POS[*]}" 64
+            [ "${#POS[@]}" -eq 0 ] || die_code 64 'apply takes no arguments: %s' "${POS[*]}"
             cmd_apply
             ;;
         rollback) cmd_rollback ;;
