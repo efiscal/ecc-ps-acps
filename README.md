@@ -167,6 +167,7 @@ sudo ./bin/manager.sh status      # the state once, as text (exit code 0: every 
 - Keys: `↑ ↓` choose, `Enter` runs or opens, `Tab` moves between the menu and the list, `Esc` goes back, `r` reads the state again, `L` changes the language, `?` shows all the keys, `q` quits.
 - By itself it only reads. Each command runs this package's script in the terminal, with that script's own questions; at the end, `Enter` brings the menu back. The commands that stop or change ECC ask for a confirmation first, and deleting the data asks for the project's name.
 - It speaks the language of the scripts (7.1).
+- It works on the ECC of its own folder; with several ECCs on one server, see [Several ECCs on one server](#several-eccs-on-one-server).
 
 ### 8. Install the licence
 
@@ -283,7 +284,7 @@ git pull
 sudo ./bin/diag.sh
 ```
 
-The script pulls the `ecc-diag` tool from the registry set in `.env` (`REGISTRY_DOMAIN`), copies it to `/usr/local/bin/ecc-diag` and checks the ECC that was started on this server: the containers, `core-prepare`, Redis, the database, the disk, the memory, the clock and the network. At the end it shows the verdict: why `core-prepare` is stuck and what to do.
+The script pulls the `ecc-diag` tool from the registry set in `.env` (`REGISTRY_DOMAIN`), copies it to `/usr/local/bin/ecc-diag` and checks the ECC of this folder: the containers, `core-prepare`, Redis, the database, the disk, the memory, the clock and the network. At the end it shows the verdict: why `core-prepare` is stuck and what to do.
 
 > The tool only reads: it does not start, stop or change anything in ECC.
 
@@ -293,6 +294,7 @@ The script pulls the `ecc-diag` tool from the registry set in `.env` (`REGISTRY_
 | Watch the start live, to the end (Ctrl+C only stops watching)       | `sudo ./bin/diag.sh watch`     |
 | Full report for support, in a file                                  | `sudo ./bin/diag.sh report`    |
 | Without pulling, with the tool already installed                    | `sudo ./bin/diag.sh --no-pull` |
+| Another ECC on this server, by its name ([several ECCs](#several-eccs-on-one-server)) | `sudo ./bin/diag.sh -p NAME` |
 | Help (pulls nothing and changes nothing)                            | `./bin/diag.sh help`           |
 
 Everything `diag.sh` prints is also saved in a file, `/tmp/ecc-diag-<server>-<date-time>.log`, so that you can open it and copy from it as needed (for example `less /tmp/ecc-diag-…log`, with `sudo` if needed). The exact path is shown at the end, together with how long the diagnosis took.
@@ -378,3 +380,28 @@ For more details, please read the **official installation manual** that Fiscal P
   - never forward port 8443 from the internet to this server (on the router);
   - on a server with several networks (a public address, a VPN), publish the port only on its address in the cash registers' network, for example `"192.168.1.10:8443:443"` in `docker-compose.yml`, then run `sudo ./bin/restart.sh`; `./bin/git-update.sh` keeps this local change at the next updates;
   - a firewall in front of the server (the router) can allow port 8443 only from that network.
+
+## Several ECCs on one server
+
+Each script of this package acts on the ECC of its own folder. Docker, however, tells ECCs apart by their **name** (the compose project), not by their folder, and every copy of this package is named `ecc-sp`. Two folders left as they come are therefore **one ECC** for docker: the same containers, the same data (the volumes `ecc-sp_db` and `ecc-sp_app`) and the same port 8443. Starting ECC from the second folder takes over the containers of the first one, with the configuration of the second, on the same data.
+
+A second ECC on the same server needs its own resources (the [System Requirements](#system-requirements), for each ECC) and, **before its first start**, in its own folder:
+
+1. **Its own name.** Clone the package into another folder and add the name to its `.env`:
+
+   ```sh
+   git clone --depth 1 -b v1.2 https://github.com/efiscal/ecc-ps-acps.git ecc-sp-2
+   cd ecc-sp-2
+   echo 'COMPOSE_PROJECT_NAME=ecc-sp-2' >> .env
+   docker compose config --format json | jq -r .name    # must print: ecc-sp-2
+   ```
+
+   The name may hold lowercase letters, digits, `-` and `_`. The scripts, ECC Manager and `diag.sh` take it from there: the containers of this ECC are `ecc-sp-2-…`, its volumes `ecc-sp-2_db` and `ecc-sp-2_app`, and its backups hold only this ECC. `./bin/git-update.sh` merges `.env` key by key, so the line stays at every update.
+2. **Its own port.** In its `docker-compose.yml`, the proxy's line `- "8443:443"` becomes, for example, `- "8444:443"`. Its cash registers then use `https://<server address>:8444`, and the advice of the section above applies to this port too. `./bin/git-update.sh` keeps this change; if a new version changes the same line, it asks you.
+
+Then start it with `./bin/start.sh` and install its licence (section [8](#8-install-the-licence)) at https://127.0.0.1:8444.
+
+- `sudo ./bin/manager.sh` says at the top, and in the confirmation of each command, when the containers of its ECC were started from another folder: the two folders are then one ECC for docker.
+- `sudo ./bin/diag.sh` checks the ECC of its folder; `sudo ./bin/diag.sh -p ecc-sp-2` checks another one, by its name.
+- `docker compose ls` lists the ECCs that run on the server, each with its folder.
+- Do not rename an ECC that already holds data: under a new name, docker creates new, empty volumes, and the data stays in the volumes of the old name. The ECC that already runs keeps `ecc-sp`; the new one gets the new name.

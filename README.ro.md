@@ -167,6 +167,7 @@ sudo ./bin/manager.sh status      # starea o singură dată, ca text (cod de ie�
 - Taste: `↑ ↓` alegeți, `Enter` rulează sau deschide, `Tab` trece între meniu și listă, `Esc` înapoi, `r` citește din nou starea, `L` schimbă limba, `?` arată toate tastele, `q` ieșire.
 - Singur doar citește. Fiecare comandă rulează scriptul acestui pachet în terminal, cu întrebările lui; la final, `Enter` vă aduce înapoi în meniu. Comenzile care opresc sau modifică ECC cer întâi o confirmare, iar ștergerea datelor cere numele proiectului.
 - Vorbește limba scripturilor (7.1).
+- Lucrează cu ECC-ul din folderul lui; cu mai multe ECC-uri pe un server, vedeți [Mai multe ECC-uri pe un server](#mai-multe-ecc-uri-pe-un-server).
 
 ### 8. Instalare licență
 
@@ -283,7 +284,7 @@ git pull
 sudo ./bin/diag.sh
 ```
 
-Scriptul descarcă instrumentul `ecc-diag` din registry-ul din `.env` (`REGISTRY_DOMAIN`), îl copiază în `/usr/local/bin/ecc-diag` și verifică ECC-ul pornit pe acest server: containerele, `core-prepare`, Redis, baza de date, discul, memoria, ceasul și rețeaua. La final afișează verdictul: de ce stă `core-prepare` și ce trebuie făcut.
+Scriptul descarcă instrumentul `ecc-diag` din registry-ul din `.env` (`REGISTRY_DOMAIN`), îl copiază în `/usr/local/bin/ecc-diag` și verifică ECC-ul din acest folder: containerele, `core-prepare`, Redis, baza de date, discul, memoria, ceasul și rețeaua. La final afișează verdictul: de ce stă `core-prepare` și ce trebuie făcut.
 
 > Instrumentul doar citește: nu pornește, nu oprește și nu modifică nimic din ECC.
 
@@ -293,6 +294,7 @@ Scriptul descarcă instrumentul `ecc-diag` din registry-ul din `.env` (`REGISTRY
 | Urmărirea pornirii, live, până la final (Ctrl+C oprește doar urmărirea) | `sudo ./bin/diag.sh watch`     |
 | Raport complet pentru suport, într-un fișier                    | `sudo ./bin/diag.sh report`    |
 | Fără descărcare, cu instrumentul deja instalat                  | `sudo ./bin/diag.sh --no-pull` |
+| Alt ECC de pe acest server, după nume ([mai multe ECC-uri](#mai-multe-ecc-uri-pe-un-server)) | `sudo ./bin/diag.sh -p NUME` |
 | Ajutor (nu descarcă și nu modifică nimic)                       | `./bin/diag.sh help`           |
 
 Tot ce afișează `diag.sh` se salvează și într-un fișier, `/tmp/ecc-diag-<server>-<data-ora>.log`, ca să îl puteți deschide și copia după nevoie (de exemplu `less /tmp/ecc-diag-…log`, cu `sudo` dacă e nevoie). Calea exactă apare la final, împreună cu cât a durat diagnosticul.
@@ -378,3 +380,28 @@ Pentru mai multe detalii, vă rugăm să citiți **manualul oficial de instalare
   - nu redirecționați niciodată portul 8443 din internet spre acest server (în router);
   - pe un server cu mai multe rețele (o adresă publică, un VPN), publicați portul doar pe adresa lui din rețeaua caselor de marcat, de exemplu `"192.168.1.10:8443:443"` în `docker-compose.yml`, apoi rulați `sudo ./bin/restart.sh`; `./bin/git-update.sh` păstrează această modificare locală la următoarele actualizări;
   - un firewall în fața serverului (routerul) poate permite portul 8443 doar din acea rețea.
+
+## Mai multe ECC-uri pe un server
+
+Fiecare script al acestui pachet lucrează cu ECC-ul din folderul lui. Docker însă deosebește ECC-urile după **nume** (proiectul compose), nu după folder, iar fiecare copie a acestui pachet se numește `ecc-sp`. De aceea două foldere lăsate cum vin sunt **un singur ECC** pentru docker: aceleași containere, aceleași date (volumele `ecc-sp_db` și `ecc-sp_app`) și același port 8443. Pornirea ECC din al doilea folder preia containerele primului, cu configurația celui de-al doilea, pe aceleași date.
+
+Un al doilea ECC pe același server are nevoie de resurse proprii ([Cerințele de sistem](#cerințe-de-sistem), pentru fiecare ECC) și, **înainte de prima pornire**, în folderul lui:
+
+1. **Un nume propriu.** Clonați pachetul în alt folder și adăugați numele în `.env`-ul lui:
+
+   ```sh
+   git clone --depth 1 -b v1.2 https://github.com/efiscal/ecc-ps-acps.git ecc-sp-2
+   cd ecc-sp-2
+   echo 'COMPOSE_PROJECT_NAME=ecc-sp-2' >> .env
+   docker compose config --format json | jq -r .name    # trebuie să afișeze: ecc-sp-2
+   ```
+
+   Numele poate conține litere mici, cifre, `-` și `_`. Scripturile, ECC Manager și `diag.sh` îl iau de acolo: containerele acestui ECC sunt `ecc-sp-2-…`, volumele lui `ecc-sp-2_db` și `ecc-sp-2_app`, iar backup-urile lui cuprind doar acest ECC. `./bin/git-update.sh` îmbină `.env` cheie cu cheie, așa că rândul rămâne la fiecare actualizare.
+2. **Un port propriu.** În `docker-compose.yml`-ul lui, rândul proxy-ului `- "8443:443"` devine, de exemplu, `- "8444:443"`. Casele lui de marcat folosesc atunci `https://<adresa serverului>:8444`, iar sfaturile secțiunii de mai sus se aplică și acestui port. `./bin/git-update.sh` păstrează această modificare; dacă o versiune nouă schimbă același rând, vă întreabă.
+
+Apoi porniți-l cu `./bin/start.sh` și instalați-i licența (secțiunea [8](#8-instalare-licență)) la https://127.0.0.1:8444.
+
+- `sudo ./bin/manager.sh` spune sus, și în confirmarea fiecărei comenzi, când containerele ECC-ului lui au fost pornite din alt folder: cele două foldere sunt atunci un singur ECC pentru docker.
+- `sudo ./bin/diag.sh` verifică ECC-ul din folderul lui; `sudo ./bin/diag.sh -p ecc-sp-2` verifică altul, după nume.
+- `docker compose ls` arată ECC-urile care rulează pe server, fiecare cu folderul lui.
+- Nu redenumiți un ECC care are deja date: sub un nume nou, docker creează volume noi, goale, iar datele rămân în volumele cu numele vechi. ECC-ul care rulează deja își păstrează numele `ecc-sp`; numele nou îl primește cel nou.

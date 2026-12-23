@@ -485,6 +485,8 @@ m 'Installed: %s (%s)' 'Instalat: %s (%s)'
 m '%s is not installed yet; run it without --no-pull.' '%s nu este instalat încă; rulați fără --no-pull.'
 m 'Running the ecc-diag already installed (%s).' 'Rulez ecc-diag deja instalat (%s).'
 m 'The diagnosis took %s; it is also saved in %s (to open it: %s, with sudo if needed).' 'Diagnosticul a durat %s; este salvat și în %s (de deschis: %s, cu sudo dacă e nevoie).'
+m 'The containers of «%s» were started from another folder: %s' 'Containerele «%s» au fost pornite din alt folder: %s'
+m 'For docker, two folders with the same name are one ECC. Another ECC on this server needs its own name: COMPOSE_PROJECT_NAME in its .env (README, «Several ECCs on one server»).' 'Pentru docker, două foldere cu același nume sunt un singur ECC. Un alt ECC pe acest server are nevoie de un nume propriu: COMPOSE_PROJECT_NAME în .env-ul lui (README, «Mai multe ECC-uri pe un server»).'
 
 # ---- manager.sh (the other messages are diag.sh's, above)
 m 'Pulling ecc-manager: %s...' 'Descarc ecc-manager: %s...'
