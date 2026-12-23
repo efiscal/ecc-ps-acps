@@ -1,0 +1,9 @@
+Utilizare: ./bin/stop.sh [--lang xx] [-h|--help]
+
+Oprește ECC și păstrează totul: containerele, volumele, datele. Se opresc întâi
+serviciile ECC, apoi baza de date (CockroachDB își închide fișierele curat), Redis și
+proxy-ul. Îl porniți din nou cu ./bin/start.sh.
+
+Opțiuni:
+  --lang xx    Limba mesajelor: en, ro, ru, uk (cea salvată: ./bin/lang.sh).
+  -h, --help   Acest mesaj.

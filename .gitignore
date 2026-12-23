@@ -6,3 +6,5 @@ backups/
 .ecc-update/
 *.bak-*
 ecc-diag-*.txt
+# The language saved by ./bin/lang.sh (kept by git-update.sh)
+.ecc-lang

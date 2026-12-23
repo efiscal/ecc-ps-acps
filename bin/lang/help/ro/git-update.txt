@@ -1,0 +1,18 @@
+Utilizare: ./bin/git-update.sh [--check] [--yes] [--lang xx]
+
+Aduce de pe GitHub ultima versiune a acestui pachet (scripturile din bin/, docker-compose.yml,
+.env, docker/), pe ramura pe care sunteți, și păstrează modificările făcute local.
+Nu oprește și nu repornește ECC.
+
+  ./bin/git-update.sh            arată ce e nou pe GitHub, întreabă, apoi actualizează
+  ./bin/git-update.sh --check    doar arată ce e nou (nu modifică fișierele)
+  ./bin/git-update.sh --yes      actualizează fără întrebări (un conflict tot o oprește)
+  --lang xx                      limba mesajelor: en, ro, ru, uk (cea salvată:
+                                 ./bin/lang.sh)
+
+Modificările la docker-compose.yml, .env sau docker/ ajung în ECC la următoarea pornire.
+Aplicați-le în siguranță (backup, mentenanță, verificări, rollback) cu:
+  sudo ./bin/update.sh apply
+
+Coduri de ieșire: 0 la zi sau actualizat, 10 există o actualizare (--check), 2 nu se poate
+actualiza (rețea, conflict, commit-uri locale), 3 nu este un clone git, 64 argumente greșite.

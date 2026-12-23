@@ -1,0 +1,4 @@
+Utilizare: ./bin/destroy-data.sh [--lang xx]
+
+Șterge containerele ECC ȘI volumele: baza de date și licența se pierd definitiv.
+Faceți întâi un backup: sudo ./bin/backup.sh

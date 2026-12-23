@@ -1,63 +1,67 @@
-# MANUAL DE INSTALARE A SISTEMULUI ECC S/P v1.1
+# ECC S/P v1.1 INSTALLATION MANUAL
+
+**English** · [Română](README.ro.md) · [Русский](README.ru.md) · [Українська](README.uk.md)
+
+> The scripts write in **English** by default; they also speak Romanian, Russian and Ukrainian: `sudo ./bin/lang.sh ro|ru|uk` (section [7.1](#71-language-of-the-messages)).
 
 ---
 
-## Cerințe de Sistem
+## System Requirements
 
-| Cerinta | Descriere |
+| Requirement | Description |
 | --- | --- |
-| Sistem de Operare | RockyLinux min. 9 / RHEL min. 9 / CentOS min. 9 / Ubuntu min. 22.04 sau alt tip/versiune ce suporta versiunea minima Docker |
-| Docker Engine | Versiunea minima: **27.5.1** |
-| Pachete necesare | `zip`, `git`, `jq` |
-| Parametrii Tehnici | CPU (AMD64/ARM64 min. 6 Core-uri / 3000 MHz), RAM 16 GB, Disk Storage: min. 300 GB, Port 8443/TCP & 8443/UDP |
-| Experienta | Minima: System Administrator |
+| Operating System | RockyLinux min. 9 / RHEL min. 9 / CentOS min. 9 / Ubuntu min. 22.04 or another distribution/version that supports the minimum Docker version |
+| Docker Engine | Minimum version: **27.5.1** |
+| Required packages | `zip`, `git`, `jq` |
+| Technical Parameters | CPU (AMD64/ARM64 min. 6 cores / 3000 MHz), RAM 16 GB, Disk Storage: min. 300 GB, Port 8443/TCP & 8443/UDP |
+| Experience | Minimum: System Administrator |
 
 ---
 
-## Sumele de Control (Checksums) SHA-256
+## SHA-256 Checksums
 
-| Arhitectură  | SHA-256                                                            |
+| Architecture | SHA-256                                                            |
 | ------------ | ------------------------------------------------------------------ |
 | LINUX/AMD64  | `46572fb971d351c262b0c6ddadbc9c6a57706f8b3c018a4c829353950cc04a71` |
 | LINUX/ARM64  | `8abdca6d9428353dd8d25801cf4ff3cc0fe88519dc8fa680d14aee9350d9f74d` |
 
 ---
 
-## Pregătirea Sistemului de Operare
+## Preparing the Operating System
 
-OS-ul poate fi lansat prin mai multe modalități:
+The OS can run in several ways:
 
-- Instalând sistemul operațional Linux propriu-zis pe hardware.
-- Rulând un **WSL** (Windows Subsystem for Linux) cum ar fi Ubuntu sau RockyLinux în cadrul sistemului Windows (îl puteți instala de pe Microsoft Store).
-- Virtualizând sistemul Linux în cadrul unui hypervizor.
+- By installing the Linux operating system itself on the hardware.
+- By running a **WSL** (Windows Subsystem for Linux) distribution such as Ubuntu or RockyLinux inside Windows (you can install it from the Microsoft Store).
+- By virtualizing the Linux system on a hypervisor.
 
 ---
 
-## Pașii de Instalare și Lansare
+## Installation and Launch Steps
 
-### 1. Instalare Docker Engine
+### 1. Install Docker Engine
 
-Instalați Docker Engine de pe site-ul oficial (versiunea minimă: **27.5.1**):
+Install Docker Engine from the official site (minimum version: **27.5.1**):
 
-> [Instalare Docker Engine](https://docs.docker.com/engine/install/)
+> [Install Docker Engine](https://docs.docker.com/engine/install/)
 
-### 2. Activare AutoStart + Reboot
+### 2. Enable AutoStart + Reboot
 
-După instalare, este recomandat să activați AutoStart-ul și să faceți un reboot la OS pentru a fi aplicate regulile Firewall (iptables) corect.
+After the installation, we recommend enabling AutoStart and rebooting the OS, so that the firewall rules (iptables) are applied correctly.
 
 ```sh
 systemctl enable docker --now
 ```
 
-### 3. Verificare Docker
+### 3. Check Docker
 
-După reboot, asigurați-vă că serviciul Docker funcționează corect:
+After the reboot, make sure the Docker service works correctly:
 
 ```sh
 systemctl status docker
 ```
 
-### 4. Instalare instrumente necesare
+### 4. Install the required tools
 
 **RockyLinux / RHEL / AlmaLinux / CentOS / Fedora:**
 
@@ -65,7 +69,7 @@ systemctl status docker
 dnf install git zip jq -y
 ```
 
-sau
+or
 
 ```sh
 yum install git zip jq -y
@@ -77,55 +81,92 @@ yum install git zip jq -y
 apt update && apt install git zip jq -y
 ```
 
-### 5. Clonare proiect
+### 5. Clone the project
 
-Clonați proiectul de pe GitHub sau îl puteți descărca accesând același link prin Browser:
+Clone the project from GitHub, or download it by opening the same link in a browser:
 
 ```sh
 git clone --depth 1 -b v1.1 https://github.com/efiscal/ecc-ps-acps.git ecc-sp
 ```
 
-### 6. Accesare folder
+### 6. Enter the folder
 
 ```sh
 cd ecc-sp
 ```
 
-### 7. Comenzi disponibile
+### 7. Available commands
 
-Aflându-vă în cadrul folderului clonat, puteți executa următoarele comenzi:
+From inside the cloned folder, you can run the following commands:
 
-| Acțiune                                        | Comandă                 |
-| ---------------------------------------------- | ----------------------- |
-| Creare și lansare ECC (background)             | `./bin/start.sh`        |
-| Oprire ECC (fără eliminarea resurselor)        | `./bin/stop.sh`         |
-| Restartare ECC (fără eliminarea resurselor)    | `./bin/restart.sh`      |
-| Distrugere completă a resurselor ECC           | `./bin/destroy.sh`      |
-| Distrugere completă ECC + volume cu informații | `./bin/destroy-data.sh` |
-| Backup ECC (date + configurație)               | `./bin/backup.sh`       |
-| Restaurare ECC dintr-un backup                 | `./bin/restore.sh`      |
-| Verificare actualizări (nu schimbă nimic)      | `sudo ./bin/update.sh`  |
-| Actualizare ECC (backup, mentenanță, rollback) | `sudo ./bin/update.sh apply` |
-| Actualizarea doar a acestui pachet (GitHub)    | `./bin/git-update.sh`   |
-| Diagnostic: de ce nu pornește ECC              | `sudo ./bin/diag.sh`    |
-| Generare checksum SHA-256                      | `./checksum.sh`         |
-| Creare arhivă ECC                              | `./archive.sh`          |
+| Action                                          | Command                 |
+| ----------------------------------------------- | ----------------------- |
+| Create and start ECC (in the background)        | `./bin/start.sh`        |
+| Stop ECC (without removing the resources)       | `./bin/stop.sh`         |
+| Restart ECC (without removing the resources)    | `./bin/restart.sh`      |
+| Destroy the ECC resources completely            | `./bin/destroy.sh`      |
+| Destroy ECC completely + the data volumes       | `./bin/destroy-data.sh` |
+| Back up ECC (data + configuration)              | `./bin/backup.sh`       |
+| Restore ECC from a backup                       | `./bin/restore.sh`      |
+| Check for updates (changes nothing)             | `sudo ./bin/update.sh`  |
+| Update ECC (backup, maintenance, rollback)      | `sudo ./bin/update.sh apply` |
+| Update only this package (GitHub)               | `./bin/git-update.sh`   |
+| Diagnosis: why ECC does not start               | `sudo ./bin/diag.sh`    |
+| Language of the messages (EN, RO, RU, UK)       | `./bin/lang.sh`         |
+| Generate the SHA-256 checksum                   | `./bin/checksum.sh`     |
 
-### 8. Instalare licență
+#### 7.1. Language of the messages
 
-După lansarea sistemului pentru prima dată folosind `./bin/start.sh`, este nevoie de instalat licența care v-a fost emisă de către **Fiscal Partner**. Aveți licența pe disk-ul local, apoi încărcați-o prin Browser:
+The scripts write in **English** by default and also speak Romanian (`ro`), Russian (`ru`) and Ukrainian (`uk`).
+
+| Action                                                      | Command                          |
+| ----------------------------------------------------------- | -------------------------------- |
+| The current language and where it comes from                | `./bin/lang.sh`                  |
+| Choose the language for this folder (saved in `.ecc-lang`)  | `sudo ./bin/lang.sh ro`          |
+| Back to English (deletes `.ecc-lang`)                       | `sudo ./bin/lang.sh --reset`     |
+| Another language for one command only                       | `sudo ./bin/update.sh --lang ru` |
+
+The language is taken, in this order: from the `--lang` option, from the `ECC_LANG` environment variable, from the `.ecc-lang` file in the project folder; otherwise English. `./bin/git-update.sh` keeps `.ecc-lang`. The history in `.ecc-update/history.log` always stays in English, so that support can read it.
+
+#### 7.2. What you see while a command runs
+
+- Every line starts with the server's local time, `[HH:MM:SS]`.
+- A step that takes a while shows a live line: a spinning indicator, what is being done and the seconds elapsed (`⠼ ... 0:04`). When the step ends, the line becomes its result, with the time it took.
+- With `backup`, `restore`, `update.sh apply` and `rollback`, each step ends with “Step took …”, and at the end a table shows the duration of each step and the total.
+- Without a terminal (cron, output redirected to a file) there is no live line: each step is written as a plain line, so that the log stays easy to read.
+
+```text
+[15:57:11] ==> 6. Backup (ECC enters maintenance and stops)
+[15:57:14]   ✔ The volumes are measured (2 s).
+[15:57:27]   ✔ ECC entered maintenance (the key in Redis): new requests get 503 (3 s).
+[15:57:31]   ⠼ Stopping the database (CockroachDB closes its files)... 0:04
+...
+[15:59:47] ==> Durations
+           1. The state now, for the rollback            13 s
+           3. The ECC version                            3 s
+           4. The new images (ECC keeps running)         13 s
+           5. What changes                               0 s
+           6. Backup (ECC enters maintenance and stops)  56 s
+           7. Starting the new version (in maintenance)  1 min 02 s
+           8. The end of maintenance                     38 s
+           Total                                         3 min 06 s
+```
+
+### 8. Install the licence
+
+After you start the system for the first time with `./bin/start.sh`, you need to install the licence that **Fiscal Partner** issued to you. Have the licence on your local disk, then upload it through the browser:
 
 ```text
 https://127.0.0.1:8443
 ```
 
-### 9. Backup și restaurare
+### 9. Backup and restore
 
-Scripturile `./bin/backup.sh` și `./bin/restore.sh` salvează și restaurează volumele Docker cu datele sistemului (`app` și `db`), împreună cu configurația (`docker-compose.yml`, `.env` și folderul `docker/`).
+The scripts `./bin/backup.sh` and `./bin/restore.sh` save and restore the Docker volumes with the system's data (`app` and `db`), together with the configuration (`docker-compose.yml`, `.env` and the `docker/` folder).
 
-> **Atenție:** ECC este oprit pe durata backup-ului și a restaurării volumelor, pentru ca baza de date să fie salvată într-o stare consistentă, și este repornit automat la final. Înainte de oprire, ECC intră în **mentenanță**: cererile noi primesc răspunsul 503 („reveniți mai târziu”), iar serviciile de fundal (bonurile către SFS, SMS, e-mail) termină ce au în lucru, ca nimic să nu fie întrerupt la jumătate. După pornire, ECC iese din mentenanță doar după ce serviciile lui au trecut verificările. Planificați aceste operațiuni în afara orelor de lucru.
+> **Warning:** ECC is stopped while the backup runs and while the volumes are restored, so that the database is saved in a consistent state, and it is restarted automatically at the end. Before it stops, ECC enters **maintenance**: new requests get the answer 503 (“come back later”), and the background services (receipts to SFS, SMS, e-mail) finish the work they have in progress, so that nothing is interrupted halfway. After the start, ECC leaves maintenance only once its services have passed the checks. Plan these operations outside working hours.
 
-Scripturile folosesc imaginea Docker `alpine`, care este descărcată automat de pe Docker Hub la prima rulare.
+The scripts use the Docker image `alpine`, which is pulled automatically from Docker Hub on the first run.
 
 #### 9.1. Backup
 
@@ -133,27 +174,27 @@ Scripturile folosesc imaginea Docker `alpine`, care este descărcată automat de
 ./bin/backup.sh
 ```
 
-Implicit, backup-ul este salvat în folderul `./backups` din proiect. Pentru a-l salva în alt loc (de exemplu, pe un disc extern), folosiți opțiunea `-d` / `--dir` sau variabila `BACKUP_DIR`. Căile relative sunt calculate față de folderul proiectului.
+By default, the backup is saved in the project's `./backups` folder. To save it elsewhere (for example, on an external disk), use the `-d` / `--dir` option or the `BACKUP_DIR` variable. Relative paths are taken from the project folder.
 
 ```sh
 ./bin/backup.sh -d /mnt/backup/ecc
 ```
 
-sau
+or
 
 ```sh
 BACKUP_DIR=/mnt/backup/ecc ./bin/backup.sh
 ```
 
-Ce face scriptul:
+What the script does:
 
-1. Verifică dacă există suficient spațiu liber pe disc. Dacă nu există, se oprește **înainte** de a opri ECC.
-2. Salvează configurația curentă: `docker-compose.yml`, `.env`, folderul `docker/` și versiunile imaginilor care rulează.
-3. Pune ECC în mentenanță și așteaptă ca serviciile de fundal să termine ce au în lucru.
-4. Oprește ECC, arhivează volumele `app` și `db` în fișiere `.tar.gz` și verifică integritatea fiecărei arhive.
-5. Pornește din nou ECC, încă în mentenanță, îl verifică, apoi îl scoate din mentenanță. Dacă apare o eroare după oprire, încearcă să îl repornească automat.
+1. Checks that there is enough free space on the disk. If there is not, it stops **before** stopping ECC.
+2. Saves the current configuration: `docker-compose.yml`, `.env`, the `docker/` folder and the versions of the images that run.
+3. Puts ECC into maintenance and waits for the background services to finish the work they have in progress.
+4. Stops ECC (usually 10–20 s: the database is stopped cleanly and closes its files), archives the `app` and `db` volumes into `.tar.gz` files and checks the integrity of each archive.
+5. Starts ECC again, still in maintenance, checks it, then takes it out of maintenance. If an error occurs after the stop, it tries to restart ECC automatically.
 
-Fiecare backup este salvat într-un subfolder separat, denumit după data și ora la care a fost făcut (`AAAALLZZ-HHMMSS`):
+Each backup is saved in a separate subfolder, named after the date and time it was made (`YYYYMMDD-HHMMSS`):
 
 ```text
 backups/
@@ -170,19 +211,19 @@ backups/
         └── images.tsv
 ```
 
-`ecc-info.env` păstrează versiunea ECC care a făcut backup-ul, iar `images.tsv` imaginea fiecărui serviciu: restaurarea le compară cu versiunea instalată acum.
+`ecc-info.env` keeps the version of ECC that made the backup, and `images.tsv` the image of each service: the restore compares them with the version installed now.
 
-Backup-urile vechi nu sunt șterse automat. Eliminați manual subfolderele de care nu mai aveți nevoie.
+Old backups are not deleted automatically. Remove the subfolders you no longer need by hand.
 
-> **Securitate:** backup-ul conține toate datele sistemului și fișierul `.env`. Păstrați-l într-o locație sigură, cu acces restricționat.
+> **Security:** the backup contains all the system's data and the `.env` file. Keep it in a safe place, with restricted access.
 
-#### 9.2. Restaurare
+#### 9.2. Restore
 
 ```sh
 ./bin/restore.sh
 ```
 
-Fără argumente, scriptul afișează backup-urile disponibile (cel mai recent primul) și vă cere să alegeți unul. Puteți indica direct backup-ul dorit și, opțional, folderul în care se află:
+Without arguments, the script lists the available backups (the most recent first) and asks you to choose one. You can give the backup you want directly and, optionally, the folder it is in:
 
 ```sh
 ./bin/restore.sh 20261009-143000
@@ -192,122 +233,126 @@ Fără argumente, scriptul afișează backup-urile disponibile (cel mai recent p
 ./bin/restore.sh -d /mnt/backup/ecc 20261009-143000
 ```
 
-Restaurarea este interactivă:
+The restore is interactive:
 
-1. Scriptul cere confirmare separat pentru fiecare element: volumul `app`, volumul `db`, `docker-compose.yml`, `.env` și folderul `docker/`. Implicit răspunsul este **NU**; tastați `y` pentru a restaura elementul respectiv.
-2. Arhivele selectate sunt verificate înainte de orice modificare. Dacă o arhivă este coruptă, restaurarea se oprește fără a modifica nimic. Dacă backup-ul a fost făcut de o versiune ECC mai nouă decât cea instalată, scriptul vă avertizează și cere confirmare.
-3. Scriptul propune un backup al stării curente înainte de restaurare (implicit **DA**, apăsați `Enter`). Vă recomandăm să îl acceptați: dacă ați ales un backup greșit, puteți reveni la starea anterioară.
-4. Pentru volume: ECC intră în mentenanță și este oprit, conținutul volumului este **înlocuit complet** cu cel din backup, apoi ECC este pornit în mentenanță, verificat și scos din mentenanță. ECC rămâne în mentenanță de la backup-ul de siguranță până la final, așa că nu se pierde nicio cerere între ele.
-5. Pentru fișierele de configurare: versiunea curentă este păstrată alături, cu sufixul `.bak-<backup>` (de exemplu `.env.bak-20261009-143000`), înainte de a fi suprascrisă.
+1. The script asks for a separate confirmation for each item: the `app` volume, the `db` volume, `docker-compose.yml`, `.env` and the `docker/` folder. The default answer is **NO**; type `y` to restore that item.
+2. The selected archives are checked before any change. If an archive is corrupt, the restore stops without changing anything. If the backup was made by a newer ECC version than the one installed, the script warns you and asks for confirmation.
+3. Before the restore, the script offers a backup of the current state (default **YES**, press `Enter`). We recommend accepting it: if you chose the wrong backup, you can go back to the previous state.
+4. For the volumes: ECC enters maintenance and is stopped, the volume's content is **completely replaced** with the one from the backup, then ECC is started in maintenance, checked and taken out of maintenance. ECC stays in maintenance from the safety backup until the end, so no request is lost in between.
+5. For the configuration files: the current version is kept alongside, with the suffix `.bak-<backup>` (for example `.env.bak-20261009-143000`), before it is overwritten.
 
-Toate întrebările sunt puse înainte de prima modificare.
+All the questions are asked before the first change.
 
-Dacă ați restaurat fișiere de configurare, containerele care rulează folosesc încă vechea configurație. Aplicați configurația restaurată în siguranță (backup, mentenanță, verificări, rollback la eroare) cu:
+If you restored configuration files, the running containers still use the old configuration. Apply the restored configuration safely (backup, maintenance, checks, rollback on an error) with:
 
 ```sh
 sudo ./bin/update.sh apply
 ```
 
-> Această comandă poate recrea containerele cu versiunile de imagini din configurația restaurată.
+> This command may recreate the containers with the image versions of the restored configuration.
 
-Pentru lista completă de opțiuni:
+For the full list of options:
 
 ```sh
 ./bin/backup.sh --help
 ./bin/restore.sh --help
 ```
 
-### 10. Diagnostic: de ce nu pornește ECC
+### 10. Diagnosis: why ECC does not start
 
-Dacă ECC nu pornește (`core-prepare` stă pe «Waiting» sau repornește întruna, iar serviciile rămân «Created»), rulați din folderul proiectului:
+If ECC does not start (`core-prepare` stays at “Waiting” or keeps restarting, and the services stay “Created”), run from the project folder:
 
 ```sh
 git pull
 sudo ./bin/diag.sh
 ```
 
-Scriptul descarcă instrumentul `ecc-diag` din registry-ul din `.env` (`REGISTRY_DOMAIN`), îl copiază în `/usr/local/bin/ecc-diag` și verifică ECC-ul pornit pe acest server: containerele, `core-prepare`, Redis, baza de date, discul, memoria, ceasul și rețeaua. La final afișează verdictul: de ce stă `core-prepare` și ce trebuie făcut.
+The script pulls the `ecc-diag` tool from the registry set in `.env` (`REGISTRY_DOMAIN`), copies it to `/usr/local/bin/ecc-diag` and checks the ECC that was started on this server: the containers, `core-prepare`, Redis, the database, the disk, the memory, the clock and the network. At the end it shows the verdict: why `core-prepare` is stuck and what to do.
 
-> Instrumentul doar citește: nu pornește, nu oprește și nu modifică nimic din ECC.
+> The tool only reads: it does not start, stop or change anything in ECC.
 
-| Acțiune                                                         | Comandă                        |
-| --------------------------------------------------------------- | ------------------------------ |
-| Verificare și verdict (câteva secunde)                          | `sudo ./bin/diag.sh`           |
-| Urmărirea pornirii, live, până la final (Ctrl+C oprește doar urmărirea) | `sudo ./bin/diag.sh watch`     |
-| Raport complet pentru suport, într-un fișier                    | `sudo ./bin/diag.sh report`    |
-| Fără descărcare, cu instrumentul deja instalat                  | `sudo ./bin/diag.sh --no-pull` |
-| Ajutor (nu descarcă și nu modifică nimic)                       | `./bin/diag.sh help`           |
+| Action                                                              | Command                        |
+| ------------------------------------------------------------------- | ------------------------------ |
+| Check and verdict (a few seconds)                                   | `sudo ./bin/diag.sh`           |
+| Watch the start live, to the end (Ctrl+C only stops watching)       | `sudo ./bin/diag.sh watch`     |
+| Full report for support, in a file                                  | `sudo ./bin/diag.sh report`    |
+| Without pulling, with the tool already installed                    | `sudo ./bin/diag.sh --no-pull` |
+| Help (pulls nothing and changes nothing)                            | `./bin/diag.sh help`           |
 
-Tot ce afișează `diag.sh` se salvează și într-un fișier, `/tmp/ecc-diag-<server>-<data-ora>.log`, ca să îl puteți deschide și copia după nevoie (de exemplu `less /tmp/ecc-diag-…log`, cu `sudo` dacă e nevoie). Calea exactă apare la final.
+Everything `diag.sh` prints is also saved in a file, `/tmp/ecc-diag-<server>-<date-time>.log`, so that you can open it and copy from it as needed (for example `less /tmp/ecc-diag-…log`, with `sudo` if needed). The exact path is shown at the end, together with how long the diagnosis took.
 
-Raportul (`ecc-diag-<server>-<data>.txt`, în folderul în care rulați comanda) și fișierul din `/tmp` nu conțin parole; trimiteți-le la support@fiscalpartner.md.
+The report (`ecc-diag-<server>-<date>.txt`, in the folder where you run the command) and the file in `/tmp` contain no passwords; send them to support@fiscalpartner.md.
 
-### 11. Actualizarea ECC
+### 11. Updating ECC
 
-Prima dată, dacă folderul nu are încă `bin/update.sh`, aduceți scripturile noi cu:
+The first time, if the folder does not have `bin/update.sh` yet, get the new scripts with:
 
 ```sh
 git pull
 ```
 
-Apoi, din folderul proiectului:
+Then, from the project folder:
 
 ```sh
 sudo ./bin/update.sh
 ```
 
-Fără alte argumente, scriptul **doar verifică** și nu schimbă nimic: arată versiunea ECC care rulează și ultima disponibilă în registry, fiecare imagine (`proxy`, `db`, `kv`), dacă pachetul de pe GitHub are ceva nou, starea serviciilor, mentenanța, ultimul backup și spațiul liber. La final spune dacă există o actualizare.
+With no other arguments, the script **only checks** and changes nothing: it shows the ECC version that runs and the newest one available in the registry, each image (`proxy`, `db`, `kv`), whether the package on GitHub has anything new, the state of the services, the maintenance, the last backup and the free space. At the end it says whether there is an update.
 
-Actualizarea propriu-zisă:
+The update itself:
 
 ```sh
 sudo ./bin/update.sh apply
 ```
 
-Ce face, în ordine:
+What it does, in order:
 
-1. Salvează starea de acum (configurația și imaginea fiecărui serviciu) în `.ecc-update/updates/<data-ora>/` și păstrează imaginile care rulează, pentru o eventuală revenire.
-2. Dacă pachetul de pe GitHub are ceva nou, vi-l arată și îl aduce (`./bin/git-update.sh`), apoi continuă cu versiunea nouă a scripturilor.
-3. Alege versiunea ECC (vedeți mai jos, «Linia ECC»): implicit rămâne în linia de acum; la o linie nouă vă întreabă.
-4. Descarcă imaginile noi cât timp ECC încă rulează. Dacă nu s-a schimbat nimic, se oprește aici, fără să oprească ECC.
-5. Vă arată ce se schimbă (de exemplu `ECC 1.2.59 → 1.2.71`) și vă propune un backup (implicit **DA**).
-6. Face backup-ul: ECC intră în mentenanță, serviciile de fundal termină ce au în lucru, ECC este oprit, volumele sunt arhivate și verificate.
-7. Pornește versiunea nouă în mentenanță: baza de date, migrarea ei (`core-prepare`), apoi serviciile, și le verifică.
-8. Vă întreabă dacă scoate ECC din mentenanță, apoi verifică din nou: API-ul răspunde, inclusiv prin proxy, și niciun serviciu nu repornește.
+1. Saves the current state (the configuration and the image of each service) in `.ecc-update/updates/<date-time>/` and keeps the images that run, for a possible rollback.
+2. If the package on GitHub has anything new, shows it to you and brings it in (`./bin/git-update.sh`), then continues with the new version of the scripts.
+3. Chooses the ECC version (see below, “The ECC line”): by default it stays in the current line; for a new line it asks you.
+4. Pulls the new images while ECC is still running. If nothing changed, it stops here, without stopping ECC.
+5. Shows you what changes (for example `ECC 1.2.59 → 1.2.71`) and offers a backup (default **YES**).
+6. Makes the backup: ECC enters maintenance, the background services finish the work they have in progress, ECC is stopped, the volumes are archived and checked.
+7. Starts the new version in maintenance: the database, its migration (`core-prepare`), then the services, and checks them.
+8. Asks you whether to take ECC out of maintenance, then checks again: the API answers, also through the proxy, and no service restarts.
 
-Dacă un pas eșuează după oprirea ECC, scriptul lasă ECC în mentenanță, vă arată ce a eșuat și vă propune revenirea la versiunea de dinainte: imaginile vechi, configurația veche și datele din backup. Cât timp ECC a stat în mentenanță de la backup, nu a primit nicio cerere, deci revenirea nu pierde nimic.
+At the end it shows how long ECC took no requests, the duration of each step and the total (section [7.2](#72-what-you-see-while-a-command-runs)).
 
-#### Linia ECC: v1.1, v1.2, ...
+If a step fails after ECC was stopped, the script leaves ECC in maintenance, shows you what failed and offers to go back to the version from before: the old images, the old configuration and the data from the backup. While ECC was in maintenance after the backup, it took no request, so going back loses nothing.
 
-Versiunea pe care o rulează ECC este eticheta din `.env`, de exemplu `CORE_VERSION=efiscal/md/sp:v1.1`. `v1.1` înseamnă linia 1.1: ECC primește versiunile ei noi (1.1.x). O etichetă ca `v1.1.296` fixează o singură versiune.
+> **Updating from an older package:** up to this version the messages were in Romanian; from now on they are in English by default. An update started in Romanian ends in Romanian and reminds you at the end; to keep Romanian: `sudo ./bin/lang.sh ro`.
 
-- `sudo ./bin/update.sh` arată linia de acum, ultima versiune din ea și dacă există o linie nouă.
-- `sudo ./bin/update.sh apply` actualizează implicit **doar în linia de acum** (de exemplu de la 1.1.250 la 1.1.296). Dacă există o linie nouă (de exemplu 1.2), vă întreabă dacă treceți la ea; implicit răspunsul este **NU**. Cu `--yes` linia nu se schimbă niciodată.
-- Pentru a trece direct la o linie nouă: `sudo ./bin/update.sh apply --to v1.2`.
-- Trecerea la o linie nouă migrează baza de date; înapoi se poate reveni doar din backup. Backup-ul îl face scriptul înainte, iar la o eroare vă propune revenirea, cu linia de dinainte în `.env`.
+#### The ECC line: v1.1, v1.2, ...
 
-| Acțiune                                                       | Comandă                                   |
+The version that ECC runs is the tag in `.env`, for example `CORE_VERSION=efiscal/md/sp:v1.1`. `v1.1` means the line 1.1: ECC gets its new versions (1.1.x). A tag such as `v1.1.296` pins a single version.
+
+- `sudo ./bin/update.sh` shows the current line, the newest version in it and whether there is a new line.
+- `sudo ./bin/update.sh apply` updates by default **only within the current line** (for example from 1.1.250 to 1.1.296). If there is a new line (for example 1.2), it asks you whether to move to it; the default answer is **NO**. With `--yes` the line never changes.
+- To move directly to a new line: `sudo ./bin/update.sh apply --to v1.2`.
+- Moving to a new line migrates the database; going back is possible only from a backup. The script makes the backup beforehand, and on an error it offers to go back, with the line from before in `.env`.
+
+| Action                                                        | Command                                   |
 | ------------------------------------------------------------- | ----------------------------------------- |
-| Verificare: versiunea de acum și ultima disponibilă           | `sudo ./bin/update.sh`                    |
-| Actualizare cu backup, mentenanță, verificări și rollback     | `sudo ./bin/update.sh apply`              |
-| Actualizare fără întrebări (răspunsurile implicite)           | `sudo ./bin/update.sh apply --yes`        |
-| Trecerea la linia nouă, de exemplu 1.2                        | `sudo ./bin/update.sh apply --to v1.2`    |
-| Revenire la starea de dinainte de ultima actualizare          | `sudo ./bin/update.sh rollback`           |
-| Punerea ECC în mentenanță / scoaterea din mentenanță          | `sudo ./bin/update.sh maintenance on` / `off` |
-| Starea mentenanței                                            | `sudo ./bin/update.sh maintenance status` |
-| Ultimele operații (backup, restaurare, actualizare)           | `./bin/update.sh history`                 |
-| Ajutor și toate opțiunile                                     | `./bin/update.sh help`                    |
+| Check: the current version and the newest available           | `sudo ./bin/update.sh`                    |
+| Update with backup, maintenance, checks and rollback          | `sudo ./bin/update.sh apply`              |
+| Update without questions (the default answers)                | `sudo ./bin/update.sh apply --yes`        |
+| Move to the new line, for example 1.2                         | `sudo ./bin/update.sh apply --to v1.2`    |
+| Go back to the state before the last update                   | `sudo ./bin/update.sh rollback`           |
+| Put ECC into maintenance / take it out of maintenance         | `sudo ./bin/update.sh maintenance on` / `off` |
+| The maintenance state                                         | `sudo ./bin/update.sh maintenance status` |
+| The last operations (backup, restore, update)                 | `./bin/update.sh history`                 |
+| Help and all the options                                      | `./bin/update.sh help`                    |
 
-Câteva lucruri bune de știut:
+A few things worth knowing:
 
-- La `rollback`, datele din backup sunt restaurate doar dacă răspundeți **DA**. După o actualizare reușită, ECC a primit între timp cereri noi, pe care restaurarea le-ar pierde, așa că implicit răspunsul este **NU**.
-- Pentru revenire sunt păstrate imaginile ultimelor 3 actualizări. Backup-urile nu sunt șterse niciodată automat.
-- `./bin/git-update.sh` actualizează doar acest pachet (scripturile, `docker-compose.yml`, `.env`, `docker/`) și păstrează modificările făcute local. Cheile din `.env` schimbate de dvs. rămân ale dvs.; dacă aceeași cheie sau aceleași linii au fost schimbate și pe GitHub, vă întreabă. `./bin/git-update.sh --check` doar arată ce e nou.
-- Fiecare operație se notează în `.ecc-update/history.log`.
+- With `rollback`, the data from the backup is restored only if you answer **YES**. After a successful update, ECC has taken new requests in the meantime, which the restore would lose, so the default answer is **NO**.
+- For rollback, the images of the last 3 updates are kept. Backups are never deleted automatically.
+- `./bin/git-update.sh` updates only this package (the scripts, `docker-compose.yml`, `.env`, `docker/`) and keeps the changes made locally. The keys in `.env` that you changed stay yours; if the same key or the same lines were also changed on GitHub, it asks you. `./bin/git-update.sh --check` only shows what is new.
+- Each operation is recorded in `.ecc-update/history.log` (in English).
 
-### 12. Informații suplimentare
+### 12. More information
 
-Pentru mai multe detalii, vă rugăm să citiți **manualul oficial de instalare** care v-a fost transmis de Fiscal Partner.
+For more details, please read the **official installation manual** that Fiscal Partner sent you.
 
 ## Local Docker ports: 127.0.0.1 only (security)
 

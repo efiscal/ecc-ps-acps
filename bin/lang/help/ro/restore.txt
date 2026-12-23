@@ -1,0 +1,21 @@
+Utilizare: sudo ./bin/restore.sh [-d|--dir FOLDER] [--lang xx] [DATA-ORA]
+
+Restaurează părți dintr-un backup. Pentru fiecare element sunteți întrebat dacă îl
+restaurați: volumele Docker (app, db) și fișierele de configurare salvate
+(docker-compose.yml, .env, docker/). Implicit răspunsul este NU pentru fiecare.
+Arhivele alese sunt verificate înainte de orice modificare, iar fișierele de
+configurare de acum sunt păstrate alături, ca <fișier>.bak-<data-ora>.
+
+Pentru volume, ECC intră întâi în mentenanță (cererile noi primesc 503), rămâne în
+ea pe durata backup-ului de siguranță și a restaurării, și iese din ea după ce
+serviciile pornite din nou trec verificările.
+
+Argumente:
+  DATA-ORA           backup-ul de restaurat, de exemplu 20260619-143000. Fără el
+                     vedeți lista backup-urilor (cel mai recent primul).
+
+Opțiuni:
+  -d, --dir FOLDER   de unde se citesc backup-urile (implicit ./backups sau
+                     variabila BACKUP_DIR); poate fi o cale absolută
+  --lang xx          limba mesajelor: en, ro, ru, uk (cea salvată: ./bin/lang.sh)
+  -h, --help         acest mesaj
