@@ -1285,14 +1285,19 @@ cmd_apply() {
 
     step '8. The end of maintenance'
     PHASE=checked
+    # Kept on by this update (not on before it): the history says so, as `maintenance on` does,
+    # so that ecc-diag and the next person see a maintenance set on purpose, by whom and when, and
+    # not a flag left behind. ecc-diag reads exactly the text «maintenance on»: keep it as it is.
     if [ "$(upd_get "$UPD_DIR" WAS_MAINT)" = on ]; then
         info 'ECC was in maintenance before the update; it stays in maintenance.'
         keep=1
     elif [ "$KEEP_MAINT" = 1 ]; then
         info 'ECC stays in maintenance (--keep-maintenance).'
         keep=1
+        ecc_log "maintenance on"
     elif ! ask_yes 'Take ECC out of maintenance now?'; then
         keep=1
+        ecc_log "maintenance on"
     fi
     if [ "$keep" = 1 ]; then
         upd_set MAINT_KEPT 1
