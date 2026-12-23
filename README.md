@@ -2,6 +2,8 @@
 
 **English** · [Română](README.ro.md) · [Русский](README.ru.md) · [Українська](README.uk.md)
 
+**Official manual (PDF):** [English](docs/ECC-SP-v1.2-Manual-EN.pdf) · [Română](docs/ECC-SP-v1.2-Manual-RO.pdf) · [Русский](docs/ECC-SP-v1.2-Manual-RU.pdf) · [Українська](docs/ECC-SP-v1.2-Manual-UA.pdf)
+
 > The scripts write in **English** by default; they also speak Romanian, Russian and Ukrainian: `sudo ./bin/lang.sh ro|ru|uk` (section [7.1](#71-language-of-the-messages)).
 
 ---
@@ -370,7 +372,7 @@ A few things worth knowing:
 
 ### 12. More information
 
-For more details, please read the **official installation manual** that Fiscal Partner sent you.
+For more details, read the **official installation and operation manual**: [docs/ECC-SP-v1.2-Manual-EN.pdf](docs/ECC-SP-v1.2-Manual-EN.pdf). Its newest edition comes with this package, through `git pull` or `./bin/git-update.sh`; its date is on the cover.
 
 ## Network and ports (security)
 
