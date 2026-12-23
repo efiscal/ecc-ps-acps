@@ -2,6 +2,8 @@
 
 [English](README.md) · **Română** · [Русский](README.ru.md) · [Українська](README.uk.md)
 
+**Manualul oficial (PDF):** [English](docs/ECC-SP-v1.2-Manual-EN.pdf) · [Română](docs/ECC-SP-v1.2-Manual-RO.pdf) · [Русский](docs/ECC-SP-v1.2-Manual-RU.pdf) · [Українська](docs/ECC-SP-v1.2-Manual-UA.pdf)
+
 > Mesajele scripturilor sunt implicit în **engleză**. Pentru română: `sudo ./bin/lang.sh ro` (secțiunea [7.1](#71-limba-mesajelor)).
 
 ---
@@ -370,7 +372,7 @@ Câteva lucruri bune de știut:
 
 ### 12. Informații suplimentare
 
-Pentru mai multe detalii, vă rugăm să citiți **manualul oficial de instalare** care v-a fost transmis de Fiscal Partner.
+Pentru mai multe detalii, citiți **manualul oficial de instalare și exploatare**: [docs/ECC-SP-v1.2-Manual-RO.pdf](docs/ECC-SP-v1.2-Manual-RO.pdf). Ediția cea mai nouă vine odată cu acest pachet, prin `git pull` sau `./bin/git-update.sh`; data ei e pe copertă.
 
 ## Rețea și porturi (securitate)
 

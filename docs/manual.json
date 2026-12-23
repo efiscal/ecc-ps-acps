@@ -1,0 +1,43 @@
+{
+  "v": 1,
+  "edition": "2026-12-23",
+  "source": "72d4f49b0faf8aebe5a6fd2d2b16c8588aa34f9572049bff7e1d01ea891b8fae",
+  "files": [
+    {
+      "file": "ECC-SP-v1.2-Manual-RO.pdf",
+      "lang": "ro",
+      "name": "Română",
+      "title": "ECC S/P v1.2 — Manual de instalare și exploatare",
+      "pages": 15,
+      "bytes": 291060,
+      "sha256": "d53e95d671f8ec8ace21ad9999e65d4d579f112fce3f8f41661f3721d5a51ecb"
+    },
+    {
+      "file": "ECC-SP-v1.2-Manual-EN.pdf",
+      "lang": "en",
+      "name": "English",
+      "title": "ECC S/P v1.2 — Installation and operation manual",
+      "pages": 15,
+      "bytes": 300835,
+      "sha256": "63a0707815a26974a43573fe10849cd261703708b4dfa7c18c3d4d10842eeddf"
+    },
+    {
+      "file": "ECC-SP-v1.2-Manual-RU.pdf",
+      "lang": "ru",
+      "name": "Русский",
+      "title": "ECC S/P v1.2 — Руководство по установке и эксплуатации",
+      "pages": 16,
+      "bytes": 318455,
+      "sha256": "af3a226f460143d539444775ba45040f3d8020341b917cf1a46ea6350f9a665b"
+    },
+    {
+      "file": "ECC-SP-v1.2-Manual-UA.pdf",
+      "lang": "uk",
+      "name": "Українська",
+      "title": "ECC S/P v1.2 — Посібник з встановлення та експлуатації",
+      "pages": 15,
+      "bytes": 305196,
+      "sha256": "f9e106675a0143c84ec87bb7e1d5a158bcde3cbc90ec620f5cf9bb8afe9e750b"
+    }
+  ]
+}
