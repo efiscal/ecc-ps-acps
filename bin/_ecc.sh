@@ -1,7 +1,8 @@
 #!/bin/bash
 #
-# Helpers shared by backup.sh, restore.sh and update.sh. Not run by itself: each of them sources it
-# after _common.sh, so the current folder is the package's root, .env is loaded and PROJECT is set.
+# Helpers shared by backup.sh, restore.sh, update.sh, git-update.sh and stop.sh. Not run by itself:
+# each of them sources it after _common.sh (or sets the same things itself), so the current folder
+# is the package's root and PROJECT is set. The lines it prints come from _ui.sh (language, time).
 #
 # Maintenance mode is the ECC's own (core-sp, every v1.2 release):
 #   - `ecc maintenance:on` sets the Redis key <prefix>:db_migrate:db_migration to "true". Within
@@ -17,59 +18,11 @@
 # So: maintenance on, wait until the POS API answers 503 and no background service holds a lock,
 # then stop; after a start, set it again once core-prepare is done, check the services, then off.
 
+# shellcheck source=_ui.sh
+source "$(dirname "${BASH_SOURCE[0]}")/_ui.sh"
+
 ECC_STATE_DIR=".ecc-update"
 ECC_HISTORY="$ECC_STATE_DIR/history.log"
-
-# ---------------------------------------------------------------------------------------------
-# Messages and questions
-
-ecc_ui_init() {
-    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
-        C_RED=$'\e[31m' C_GRN=$'\e[32m' C_YEL=$'\e[33m' C_BLD=$'\e[1m' C_RST=$'\e[0m'
-    else
-        C_RED="" C_GRN="" C_YEL="" C_BLD="" C_RST=""
-    fi
-    case "$(locale charmap 2>/dev/null)" in
-        UTF-8 | utf8) S_OK="✔" S_WARN="⚠" S_ERR="✖" S_INFO="ℹ" ;;
-        *) S_OK="OK" S_WARN="!!" S_ERR="XX" S_INFO="i" ;;
-    esac
-}
-ecc_ui_init
-
-ok() { printf '  %s%s%s %s\n' "$C_GRN" "$S_OK" "$C_RST" "$*"; }
-warn() { printf '  %s%s%s %s\n' "$C_YEL" "$S_WARN" "$C_RST" "$*"; }
-bad() { printf '  %s%s%s %s\n' "$C_RED" "$S_ERR" "$C_RST" "$*"; }
-info() { printf '  %s %s\n' "$S_INFO" "$*"; }
-step() { printf '\n%s==> %s%s\n' "$C_BLD" "$*" "$C_RST"; }
-die() {
-    printf '%sEROARE:%s %s\n' "$C_RED" "$C_RST" "$1" >&2
-    exit "${2:-1}"
-}
-
-# ask_yes: the default is YES (Enter); ask_no: the default is NO. With ECC_ASSUME_YES=1 (--yes) or
-# without a terminal, the default answer is taken and printed, so a log shows what was decided.
-# y/Y/d/D (da) answer yes; anything else no.
-ask_yes() { _ecc_ask "$1" Y; }
-ask_no() { _ecc_ask "$1" N; }
-_ecc_ask() {
-    local q=$1 def=$2 hint reply
-    if [ "$def" = Y ]; then hint="[Y/n]"; else hint="[y/N]"; fi
-    if [ "${ECC_ASSUME_YES:-0}" = 1 ] || [ ! -t 0 ]; then
-        local why="--yes"
-        [ "${ECC_ASSUME_YES:-0}" = 1 ] || why="fără terminal"
-        if [ "$def" = Y ]; then
-            printf '%s %s y (%s)\n' "$q" "$hint" "$why"
-            return 0
-        fi
-        printf '%s %s n (%s)\n' "$q" "$hint" "$why"
-        return 1
-    fi
-    read -r -p "$q $hint " reply || reply=""
-    case "${reply:-$def}" in
-        [yYdD]*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
 
 # ---------------------------------------------------------------------------------------------
 # State folder, history, the lock
@@ -91,7 +44,8 @@ ecc_state_dir() {
     fi
 }
 
-# One line per operation: when, who, what. Read it with `./bin/update.sh history`.
+# One line per operation: when, who, what; in English whatever the language, for support. Read it
+# with `./bin/update.sh history`.
 ecc_log() {
     ecc_state_dir
     local new=0
@@ -109,7 +63,7 @@ ecc_lock() {
     exec 9>>"$ECC_STATE_DIR/lock"
     ecc_own "$ECC_STATE_DIR/lock"
     if ! flock -n 9; then
-        die "o altă operație (backup, restaurare sau actualizare) rulează deja în acest folder. Așteptați să se termine." 1
+        die 'Another operation (a backup, a restore or an update) already runs in this folder. Wait until it ends.'
     fi
     export ECC_LOCK_HELD=1
 }
@@ -284,18 +238,21 @@ ecc_has_maint_cmd() {
 # serve a request either).
 maint_on() {
     local out=""
+    # A live line: «ecc maintenance:on» runs in a new container, 5-10 s.
+    spin_start 'ECC enters maintenance...'
     if ! ctr_running "$KV_SVC"; then
-        info "Redis (${KV_SVC}) nu rulează: ECC nu poate primi cereri, mentenanța nu mai este necesară."
+        spin_stop -
+        info 'Redis (%s) does not run: ECC cannot take requests, maintenance is not needed.' "$KV_SVC"
         return 0
     fi
     if [ "$(maint_state)" = on ]; then
-        ok "ECC este deja în mentenanță."
+        spin_stop ok 'ECC is already in maintenance.'
         return 0
     fi
     if ecc_has_maint_cmd; then
         out=$(ecc_run maintenance:on 2>&1) || true
         if [ "$(maint_state)" = on ]; then
-            ok "ECC a intrat în mentenanță (ecc maintenance:on): cererile noi primesc 503."
+            spin_stop ok 'ECC entered maintenance (ecc maintenance:on): new requests get 503.'
             return 0
         fi
     fi
@@ -303,11 +260,11 @@ maint_on() {
     kv_cli SET "$(maint_key)" true >/dev/null || true
     kv_cli PUBLISH "${REDIS_PREFIX:+$REDIS_PREFIX:}maintenance_mode" true >/dev/null || true
     if [ "$(maint_state)" = on ]; then
-        ok "ECC a intrat în mentenanță (cheia din Redis): cererile noi primesc 503."
+        spin_stop ok 'ECC entered maintenance (the key in Redis): new requests get 503.'
         return 0
     fi
-    bad "Nu am putut pune ECC în mentenanță."
-    [ -z "$out" ] || printf '%s\n' "$out" | tail -n 5 | sed 's/^/      /'
+    spin_stop bad 'Could not put ECC into maintenance.'
+    [ -z "$out" ] || printf '%s\n' "$out" | tail -n 5 | indent
     return 1
 }
 
@@ -316,7 +273,7 @@ maint_off() {
     ctr_running "$KV_SVC" || return 0
     [ "$(maint_state)" = off ] && return 0
     if [ "$(ctr_state "$PREPARE_SVC")" = running ]; then
-        warn "core-prepare rulează (migrarea bazei de date): mentenanța se încheie singură când termină."
+        warn 'core-prepare runs (the database migration): the maintenance ends by itself when it is done.'
         return 1
     fi
     if ecc_has_maint_cmd; then ecc_run maintenance:off >/dev/null 2>&1 || true; fi
@@ -331,51 +288,98 @@ maint_off() {
 # lock, then a few seconds more for requests already inside the API. Returns 1 when a lock is
 # still held after LIMIT seconds (the caller decides).
 maint_wait_quiet() {
-    local limit=${1:-180} start=$SECONDS holders shown=0
+    local limit=${1:-180} start=$SECONDS holders code=""
     if ctr_running "$HTTP_SVC"; then
-        until [ "$(http_pos_status)" = 503 ]; do
-            if ((SECONDS - start > 30)); then
-                warn "API-ul de casă nu răspunde încă 503 după 30 s; continui."
-                break
-            fi
+        spin_start 'Waiting for the POS API to answer 503 (maintenance)...'
+        while true; do
+            code=$(http_pos_status)
+            [ "$code" = 503 ] && break
+            ((SECONDS - start > 30)) && break
             sleep 2
         done
-        [ "$(http_pos_status)" = 503 ] && ok "API-ul de casă răspunde 503 (mentenanță): casele sunt rugate să revină mai târziu."
+        if [ "$code" = 503 ]; then
+            spin_stop ok 'The POS API answers 503 (maintenance): the cash registers are asked to come back later.'
+        else
+            spin_stop warn 'The POS API still answers %s, not 503, after 30 s; going on.' "$code"
+        fi
     fi
-    while true; do
-        holders=$(leader_holders | tr '\n' ' ')
-        holders=${holders% }
-        [ -z "$holders" ] && break
-        if ((SECONDS - start > limit)); then
-            warn "După ${limit} s, aceste servicii de fundal încă au ceva în lucru: ${holders}"
-            return 1
-        fi
-        if [ "$shown" = 0 ]; then
-            info "Aștept serviciile de fundal să termine ce au în lucru: ${holders}"
-            shown=1
-        fi
-        sleep 2
-    done
-    ok "Serviciile de fundal (bonuri către SFS, SMS, e-mail) s-au oprit curat."
+    holders=$(leader_holders | tr '\n' ' ')
+    holders=${holders% }
+    if [ -n "$holders" ]; then
+        spin_start 'Waiting for the background services to finish their work: %s' "$holders"
+        while true; do
+            holders=$(leader_holders | tr '\n' ' ')
+            holders=${holders% }
+            [ -z "$holders" ] && break
+            if ((SECONDS - start > limit)); then
+                spin_stop warn 'After %d s these background services still have work in progress: %s' "$limit" "$holders"
+                return 1
+            fi
+            spin_text 'Waiting for the background services to finish their work: %s' "$holders"
+            sleep 2
+        done
+        spin_stop ok 'The background services (receipts to SFS, SMS, e-mail) stopped cleanly.'
+    else
+        ok 'The background services (receipts to SFS, SMS, e-mail) stopped cleanly.'
+    fi
+    spin_start 'The requests already inside the API get %d s to end...' "${ECC_DRAIN_SECONDS:-5}"
     sleep "${ECC_DRAIN_SECONDS:-5}"
+    spin_stop -
     return 0
 }
 
 # ---------------------------------------------------------------------------------------------
 # Stopping and starting
 
+# CockroachDB's own entrypoint (cockroach.sh in the db image) starts the database of a new install
+# (an empty volume) in the background and waits for it with `fg`: for that whole first life of the
+# container PID 1 is bash, and bash as PID 1 lets Docker's SIGTERM fall (PID 1 ignores a signal it
+# has no handler for). `docker stop` then waits its whole time limit and kills the database
+# (SIGKILL). After any restart PID 1 is CockroachDB itself, which drains and stops on SIGTERM in
+# about a second. Seen on the test server on 2026-12-22 (120 s, then SIGKILL) and in the lab (3 s
+# with this, exit code 0, no restart, «server drained and shutdown completed» in its log).
+# So: `docker stop` first, then SIGTERM to CockroachDB itself when PID 1 is not CockroachDB. The
+# order matters: the container has `restart: always`, and Docker restarts a container that ends by
+# itself, not one it was asked to stop.
+db_stop_clean() {
+    local limit=${1:-120} pid1="" stopper
+    ctr_running "$DB_SVC" || return 0
+    pid1=$(timeout 10 docker compose exec -T "$DB_SVC" cat /proc/1/comm 2>/dev/null </dev/null) || pid1=""
+    if [ -z "$pid1" ] || [ "$pid1" = cockroach ]; then
+        docker compose stop -t "$limit" "$DB_SVC" >/dev/null 2>&1 || true
+        return 0
+    fi
+    docker compose stop -t "$limit" "$DB_SVC" >/dev/null 2>&1 &
+    stopper=$!
+    sleep 1
+    # shellcheck disable=SC2016 # runs in the container
+    timeout 10 docker compose exec -T "$DB_SVC" sh -c \
+        'for d in /proc/[0-9]*; do [ "$(cat "$d/comm" 2>/dev/null)" = cockroach ] && kill -TERM "${d#/proc/}"; done; true' \
+        </dev/null >/dev/null 2>&1 || true
+    wait "$stopper" 2>/dev/null || true
+}
+
 # Stops the whole stack: the ECC's services first (60 s each to finish), then the database (120 s,
-# so CockroachDB closes its files cleanly), Redis and the proxy. Returns 1 if something still runs.
+# so CockroachDB closes its files cleanly), Redis and the proxy. Shows a live line while it waits.
+# Returns 1 if something still runs.
 stack_stop() {
     local running
+    spin_start 'Stopping the ECC services...'
     docker compose stop -t 60 "${CORE_SVCS[@]}" "$PREPARE_SVC" >/dev/null 2>&1 || true
+    spin_text 'Stopping the database (CockroachDB closes its files)...'
+    db_stop_clean 120
+    spin_text 'Stopping Redis and the proxy...'
     docker compose stop -t 120 >/dev/null 2>&1 || true
     for _ in $(seq 1 30); do
         running=$(docker compose ps --status running --status restarting -q 2>/dev/null)
-        [ -z "$running" ] && return 0
+        if [ -z "$running" ]; then
+            spin_stop ok 'ECC is stopped: every container.'
+            return 0
+        fi
         sleep 1
     done
-    docker compose ps --status running --status restarting
+    spin_stop bad 'Some containers still run after the stop:'
+    docker compose ps --status running --status restarting | indent
     return 1
 }
 
@@ -406,12 +410,12 @@ wait_db_ready() {
 }
 
 _prepare_log_tail() {
-    docker logs --tail "${1:-10}" "$(ctr_id "$PREPARE_SVC")" 2>&1 | tr -d '\r' | cut -c1-150 | sed 's/^/        /'
+    docker logs --tail "${1:-10}" "$(ctr_id "$PREPARE_SVC")" 2>&1 | tr -d '\r' | cut -c1-150 | indent
 }
 
-# Waits for core-prepare (db:auto-migrate) to end. Shows how long and its last log line every
-# 15 s. Fails when it exits with an error ECC_PREPARE_MAX_FAILS times (Docker restarts it by
-# itself on failure), or after LIMIT seconds.
+# Waits for core-prepare (db:auto-migrate) to end, on the live line its caller started; the line
+# shows its last log line every 15 s. Fails when it exits with an error ECC_PREPARE_MAX_FAILS times
+# (Docker restarts it by itself on failure), or after LIMIT seconds.
 wait_prepare() {
     local limit=${1:-3600} start=$SECONDS st rc rs last="" next=15 maxfails=${ECC_PREPARE_MAX_FAILS:-3}
     while true; do
@@ -420,27 +424,27 @@ wait_prepare() {
         if [ "$st" = exited ]; then
             rc=$(ctr_exitcode "$PREPARE_SVC")
             if [ "$rc" = 0 ]; then
-                ok "core-prepare a terminat cu succes în $((SECONDS - start)) s (migrarea bazei de date)."
+                spin_stop ok 'core-prepare ended well (the database migration).'
                 return 0
             fi
             if [ "$rs" -ge "$maxfails" ] || [ "$(ctr_field "$PREPARE_SVC" '{{.HostConfig.RestartPolicy.Name}}')" = no ]; then
-                bad "core-prepare a eșuat (cod ${rc}). Ultimele linii din log:"
+                spin_stop bad 'core-prepare failed (code %s). The last lines of its log:' "$rc"
                 _prepare_log_tail
                 return 1
             fi
         fi
         if [ "$rs" -ge "$maxfails" ]; then
-            bad "core-prepare a eșuat de ${rs} ori și Docker îl tot repornește. Ultimele linii din log:"
+            spin_stop bad 'core-prepare failed %s times and Docker keeps restarting it. The last lines of its log:' "$rs"
             _prepare_log_tail
             return 1
         fi
         if ((SECONDS - start >= limit)); then
-            bad "core-prepare nu a terminat în $((limit / 60)) minute."
+            spin_stop bad 'core-prepare did not end in %d minutes.' $((limit / 60))
             return 1
         fi
         if ((SECONDS - start >= next)); then
             last=$(docker logs --tail 1 "$(ctr_id "$PREPARE_SVC")" 2>&1 | tr -d '\r' | cut -c1-110)
-            info "core-prepare lucrează de $((SECONDS - start)) s: ${last}"
+            spin_text 'core-prepare works: %s' "$last"
             next=$((next + 15))
         fi
         sleep 3
@@ -449,10 +453,12 @@ wait_prepare() {
 
 # Starts services: MODE "up" applies docker-compose.yml and .env (new images, new settings, as
 # `docker compose up`); MODE "start" starts the containers there are, as they were (`docker
-# start`), and creates only the missing ones.
+# start`), and creates only the missing ones. On failure Docker's last lines are in _START_OUT.
+_START_OUT=""
 _start_svcs() {
     local mode=$1 x id out ids=() create=()
     shift
+    _START_OUT=""
     if [ "$mode" = up ]; then
         create=("$@")
     else
@@ -462,15 +468,16 @@ _start_svcs() {
         done
     fi
     if [ "${#ids[@]}" -gt 0 ] && ! out=$(docker start "${ids[@]}" 2>&1 >/dev/null); then
-        printf '%s\n' "$out" | tail -n 5 | sed 's/^/      /'
+        _START_OUT=$(printf '%s\n' "$out" | tail -n 5)
         return 1
     fi
     if [ "${#create[@]}" -gt 0 ] && ! out=$(docker compose up -d --no-deps "${create[@]}" 2>&1); then
-        printf '%s\n' "$out" | tail -n 5 | sed 's/^/      /'
+        _START_OUT=$(printf '%s\n' "$out" | tail -n 5)
         return 1
     fi
     return 0
 }
+_start_err() { [ -z "$_START_OUT" ] || printf '%s\n' "$_START_OUT" | indent; }
 
 # Restart counts of the services, as "svc=n svc=n".
 _restart_counts() {
@@ -499,53 +506,60 @@ _unstable() {
 # MODE: "up" or "start", as for _start_svcs. Returns 1 at the first step that fails, with the stack
 # in maintenance as far as it got.
 stack_start_in_maintenance() {
-    local mode=$1 s counts unstable code t0
+    local mode=$1 s counts unstable code t0 settle=${ECC_SETTLE_SECONDS:-25}
     _ECC_MAINT_CMD="" # the image may be another version now
 
-    info "Pornesc Redis (${KV_SVC}) și baza de date (${DB_SVC})..."
+    spin_start 'Starting Redis (%s) and the database (%s)...' "$KV_SVC" "$DB_SVC"
     if ! _start_svcs "$mode" "$KV_SVC" "$DB_SVC"; then
-        bad "Nu pot porni ${KV_SVC} și ${DB_SVC}."
+        spin_stop bad 'Cannot start %s and %s.' "$KV_SVC" "$DB_SVC"
+        _start_err
         return 1
     fi
     if ! wait_healthy "$KV_SVC" 120; then
-        bad "Redis (${KV_SVC}) nu a devenit sănătos în 2 minute."
+        spin_stop bad 'Redis (%s) did not become healthy in 2 minutes.' "$KV_SVC"
         return 1
     fi
+    spin_text 'Waiting for the database (%s) to answer queries...' "$DB_SVC"
     if ! wait_db_ready "${ECC_DB_READY_TIMEOUT:-600}"; then
-        bad "Baza de date nu răspunde la interogări după $((${ECC_DB_READY_TIMEOUT:-600} / 60)) minute."
+        spin_stop bad 'The database does not answer queries after %d minutes.' $((${ECC_DB_READY_TIMEOUT:-600} / 60))
         return 1
     fi
-    ok "Redis și baza de date răspund."
+    spin_stop ok 'Redis and the database answer.'
 
-    info "Pornesc core-prepare (migrarea bazei de date, când versiunea s-a schimbat)..."
+    spin_start 'core-prepare: the database migration, when the version changed...'
     if ! _start_svcs "$mode" "$PREPARE_SVC"; then
-        bad "Nu pot porni ${PREPARE_SVC}."
+        spin_stop bad 'Cannot start %s.' "$PREPARE_SVC"
+        _start_err
         return 1
     fi
     wait_prepare "${ECC_PREPARE_TIMEOUT:-3600}" || return 1
 
     maint_on || return 1
 
-    info "Pornesc serviciile ECC și proxy-ul: ${OTHER_SVCS[*]}"
+    spin_start 'Starting the ECC services and the proxy: %s' "${OTHER_SVCS[*]}"
     if ! _start_svcs "$mode" "${OTHER_SVCS[@]}"; then
-        bad "Nu pot porni serviciile."
+        spin_stop bad 'Cannot start the services.'
+        _start_err
         return 1
     fi
 
     # Each service must run, and not restart, for a while.
     counts=$(_restart_counts "${OTHER_SVCS[@]}")
-    sleep "${ECC_SETTLE_SECONDS:-25}"
+    spin_text 'Watching the services for %d s: none may stop or restart...' "$settle"
+    sleep "$settle"
     unstable=$(_unstable "$counts" "${OTHER_SVCS[@]}")
     if [ -n "$unstable" ]; then
+        spin_stop bad 'Services that stopped or restarted: %s' "$unstable"
         for s in $unstable; do
-            bad "${s}: $(ctr_state "$s"), reporniri: $(ctr_restarts "$s"). Ultimele linii din log:"
-            docker logs --tail 8 "$(ctr_id "$s")" 2>&1 | tr -d '\r' | cut -c1-150 | sed 's/^/        /'
+            bad '%s: %s, restarts: %s. The last lines of its log:' "$s" "$(ctr_state "$s")" "$(ctr_restarts "$s")"
+            docker logs --tail 8 "$(ctr_id "$s")" 2>&1 | tr -d '\r' | cut -c1-150 | indent
         done
         return 1
     fi
-    ok "Toate serviciile rulează și nu repornesc: ${OTHER_SVCS[*]}"
+    spin_stop ok 'All services run and do not restart: %s' "${OTHER_SVCS[*]}"
 
     # The API is up (/api/health 200) and sees the maintenance (the POS API 503).
+    spin_start 'Waiting for the API (%s) to answer...' "$HTTP_SVC"
     t0=$SECONDS
     code=000
     while ((SECONDS - t0 < 90)); do
@@ -554,21 +568,23 @@ stack_start_in_maintenance() {
         sleep 3
     done
     if [ "$code" != 200 ]; then
-        bad "API-ul (${HTTP_SVC}) nu răspunde: /api/health = ${code}."
+        spin_stop bad 'The API (%s) does not answer: /api/health = %s.' "$HTTP_SVC" "$code"
         return 1
     fi
     code=$(http_pos_status)
     if [ "$code" = 503 ]; then
-        ok "API-ul răspunde și vede mentenanța (API-ul de casă: 503)."
+        spin_stop ok 'The API answers and sees the maintenance (the POS API: 503).'
     else
-        warn "API-ul răspunde, dar API-ul de casă dă ${code} în loc de 503 (mentenanța)."
+        spin_stop warn 'The API answers, but the POS API gives %s instead of 503 (the maintenance).' "$code"
     fi
     for s in "${OTHER_SVCS[@]}"; do
         [ "$(ctr_health "$s")" = none ] && continue
+        spin_start 'Waiting for %s to become healthy...' "$s"
         if ! wait_healthy "$s" 90; then
-            bad "${s} nu a devenit sănătos în 90 s."
+            spin_stop bad '%s did not become healthy in 90 s.' "$s"
             return 1
         fi
+        spin_stop -
     done
     return 0
 }
@@ -595,14 +611,16 @@ proxy_url() {
 # shellcheck disable=SC2034 # read by update.sh
 MAINT_ENDED_AT=""
 maint_finish() {
-    local t0 code url counts unstable
+    local t0 code url counts unstable settle=${ECC_SETTLE_SECONDS:-25}
+    spin_start 'ECC leaves maintenance...'
     if ! maint_off; then
-        bad "Nu am putut scoate ECC din mentenanță."
+        spin_stop bad 'Could not take ECC out of maintenance.'
         return 1
     fi
     # shellcheck disable=SC2034 # read by update.sh
     MAINT_ENDED_AT=$(date '+%Y-%m-%d %H:%M:%S')
-    ok "ECC a ieșit din mentenanță."
+    spin_stop ok 'ECC left maintenance.'
+    spin_start 'Waiting for the API to answer 200...'
     t0=$SECONDS
     code=000
     while ((SECONDS - t0 < 90)); do
@@ -611,7 +629,7 @@ maint_finish() {
         sleep 3
     done
     if [ "$code" != 200 ]; then
-        bad "API-ul nu răspunde 200 după ieșirea din mentenanță: /api/health = ${code}."
+        spin_stop bad 'The API does not answer 200 after leaving maintenance: /api/health = %s.' "$code"
         return 1
     fi
     # The POS API takes requests again (anything but 503; 400 or 401 without a license or token).
@@ -622,27 +640,28 @@ maint_finish() {
         sleep 2
     done
     if [ "$code" = 503 ] || [ "$code" = 000 ]; then
-        bad "API-ul de casă răspunde încă ${code} după ieșirea din mentenanță."
+        spin_stop bad 'The POS API still answers %s after leaving maintenance.' "$code"
         return 1
     fi
-    ok "API-ul răspunde 200, iar API-ul de casă primește din nou cereri."
+    spin_stop ok 'The API answers 200 and the POS API takes requests again.'
     if url=$(proxy_url); then
         code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 10 "${url}/api/health" 2>/dev/null) || true
         if [ "${code:0:3}" = 200 ]; then
-            ok "Prin proxy (${url}): 200."
+            ok 'Through the proxy (%s): 200.' "$url"
         else
-            bad "Prin proxy (${url}/api/health): ${code:-fără răspuns}."
+            bad 'Through the proxy (%s/api/health): %s.' "$url" "${code:-$(t 'no answer')}"
             return 1
         fi
     fi
     counts=$(_restart_counts "${OTHER_SVCS[@]}")
-    sleep "${ECC_SETTLE_SECONDS:-25}"
+    spin_start 'Watching the services for %d s: none may stop or restart...' "$settle"
+    sleep "$settle"
     unstable=$(_unstable "$counts" "${OTHER_SVCS[@]}")
     if [ -n "$unstable" ]; then
-        bad "S-au oprit sau au repornit după ieșirea din mentenanță: ${unstable}"
+        spin_stop bad 'Stopped or restarted after leaving maintenance: %s' "$unstable"
         return 1
     fi
-    ok "Nimic nu s-a oprit și nimic nu a repornit în ${ECC_SETTLE_SECONDS:-25} s."
+    spin_stop ok 'Nothing stopped and nothing restarted in %d s.' "$settle"
     return 0
 }
 
@@ -652,6 +671,16 @@ maint_finish() {
 # The ECC's version a container or an image carries (label BUILD_VERSION, for example 1.2.71).
 img_version() { docker image inspect "$1" --format '{{index .Config.Labels "BUILD_VERSION"}}' 2>/dev/null; }
 ctr_version() { ctr_field "$1" '{{index .Config.Labels "BUILD_VERSION"}}' 2>/dev/null; }
+
+# The ECC's version that runs: the label BUILD_VERSION of the HTTP service, else core-prepare's.
+# The HTTP service first: core-prepare runs once and ends, and `docker container prune` (or
+# `docker system prune`) removes it then; read from it alone, the version would be empty.
+running_version() {
+    local v
+    v=$(ctr_version "$HTTP_SVC" || true)
+    [ -n "$v" ] || v=$(ctr_version "$PREPARE_SVC" || true)
+    printf '%s' "$v"
+}
 
 # Replaces everything in the volume <project>_<vol> with the archive's content. The archive must
 # have been checked before (gzip -t, tar t).

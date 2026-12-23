@@ -1,0 +1,12 @@
+Utilizare: ./bin/start.sh [-n|--no-check] [--lang xx] [-h|--help]
+
+Pornește ECC. Implicit fiecare imagine este verificată în registry și, dacă există o
+versiune mai nouă, vi se propune s-o descărcați; imaginile care lipsesc se descarcă
+automat. Un registry care nu răspunde nu oprește pornirea: este semnalat și se
+folosesc imaginile de pe server.
+
+Opțiuni:
+  -n, --no-check   Fără verificarea și descărcarea imaginilor; pornește ECC cu
+                   imaginile deja prezente pe acest server.
+  --lang xx        Limba mesajelor: en, ro, ru, uk (cea salvată: ./bin/lang.sh).
+  -h, --help       Acest mesaj.

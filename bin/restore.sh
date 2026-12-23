@@ -1,7 +1,8 @@
 #!/bin/bash
 
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
-source "$(dirname "${BASH_SOURCE[0]}")/_ecc.sh"
+# shellcheck source=_ecc.sh
+source "$CURRENT_SCRIPT_PATH/_ecc.sh"
 
 # Restore selected parts of a backup: the docker volumes (app + db) and/or the
 # captured configuration (docker-compose.yml, .env, docker/ env files).
@@ -16,7 +17,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/_ecc.sh"
 # current item), and it stays there through the safety backup and the restore,
 # so nothing is written between the two. After the restore the stack starts in
 # maintenance, its services are checked, then maintenance ends.
-# Its messages are in Romanian, for the people who run it at the client.
+# Its messages come from _ui.sh: the chosen language, each line with the local time.
 #
 # Usage: bin/restore.sh [-d|--dir BACKUP_DIR] [TIMESTAMP]
 #   -d, --dir   Directory to restore backups from. Defaults to ./backups, or the
@@ -34,32 +35,30 @@ VOLUMES=("app" "db")
 BACKUP_DIR="${BACKUP_DIR:-backups}"
 
 usage() {
-    cat <<EOF
-Utilizare: $(basename "$0") [-d|--dir FOLDER] [DATA-ORA]
+    ui_help restore <<'EOF'
+Usage: sudo ./bin/restore.sh [-d|--dir FOLDER] [--lang xx] [DATE-TIME]
 
-Restaurează părți dintr-un backup. Pentru fiecare element sunteți întrebat dacă îl
-restaurați: volumele Docker (${VOLUMES[*]}) și fișierele de configurare salvate
-(docker-compose.yml, .env, docker/). Implicit răspunsul este NU pentru fiecare.
-Arhivele alese sunt verificate înainte de orice modificare, iar fișierele de
-configurare de acum sunt păstrate alături, ca <fișier>.bak-<data-ora>.
+Restores parts of a backup. For each item you are asked whether to restore it:
+the Docker volumes (app, db) and the saved configuration files
+(docker-compose.yml, .env, docker/). The default answer is NO for each.
+The chosen archives are checked before any change, and the configuration files
+of now are kept beside them, as <file>.bak-<date-time>.
 
-Pentru volume, ECC intră întâi în mentenanță (cererile noi primesc 503), rămâne în
-ea pe durata backup-ului de siguranță și a restaurării, și iese din ea după ce
-serviciile pornite din nou trec verificările.
+For the volumes, ECC first enters maintenance (new requests get 503), stays in it
+through the safety backup and the restore, and leaves it after the services,
+started again, pass the checks.
 
-Argumente:
-  DATA-ORA         backup-ul de restaurat, de exemplu 20260619-143000. Fără el
-                   vedeți lista backup-urilor (cel mai recent primul).
+Arguments:
+  DATE-TIME          the backup to restore, for example 20260619-143000. Without
+                     it you see the list of backups (the newest first).
 
-Opțiuni:
-  -d, --dir FOLDER   de unde se citesc backup-urile (implicit ./backups sau
-                     variabila BACKUP_DIR); poate fi o cale absolută
-  -h, --help         acest mesaj
+Options:
+  -d, --dir FOLDER   where the backups are read from (default ./backups or the
+                     variable BACKUP_DIR); an absolute path works
+  --lang xx          language of the messages: en, ro, ru, uk (the saved one: ./bin/lang.sh)
+  -h, --help         this help
 EOF
 }
-
-# Ask a yes/no question that DEFAULTS TO NO. Returns 0 only on an explicit yes.
-confirm_no() { ask_no "$1"; }
 
 # Save an existing file/dir aside before it is overwritten, so a restore of the
 # config can itself be undone.
@@ -69,7 +68,7 @@ save_aside() {
         local bak="${path}.bak-${TIMESTAMP}"
         rm -rf "$bak"
         cp -a "$path" "$bak"
-        echo "  ${path} de acum este păstrat ca ${bak}"
+        item '%s of now is kept as %s' "$path" "$bak"
     fi
 }
 
@@ -85,19 +84,24 @@ while [ $# -gt 0 ]; do
     case "$1" in
         -d | --dir)
             if [ -z "${2:-}" ]; then
-                echo "EROARE: $1 cere un folder."
+                bad '%s needs a folder.' "$1"
                 usage
                 exit 1
             fi
             BACKUP_DIR="$2"
             shift 2
             ;;
+        --lang)
+            shift
+            [ $# -gt 0 ] && shift
+            ;;
+        --lang=*) shift ;;
         -h | --help)
             usage
             exit 0
             ;;
         -*)
-            echo "EROARE: argument necunoscut: $1"
+            bad 'Unknown argument: %s' "$1"
             usage
             exit 1
             ;;
@@ -109,15 +113,9 @@ while [ $# -gt 0 ]; do
 done
 
 ecc_lock
-ecc_roles || {
-    echo "EROARE: nu pot citi serviciile din docker-compose.yml (docker compose config)."
-    exit 1
-}
+ecc_roles || die 'Cannot read the services from docker-compose.yml (docker compose config).'
 
-if [ ! -d "$BACKUP_DIR" ]; then
-    echo "EROARE: folderul de backup '${BACKUP_DIR}' nu există."
-    exit 1
-fi
+[ -d "$BACKUP_DIR" ] || die 'The backup folder %s does not exist.' "$BACKUP_DIR"
 
 # If no timestamp was given, present a menu of available backups to choose from.
 if [ -z "$TIMESTAMP" ]; then
@@ -127,12 +125,12 @@ if [ -z "$TIMESTAMP" ]; then
         | sort -r)
 
     if [ "${#TIMESTAMPS[@]}" -eq 0 ]; then
-        echo "EROARE: niciun backup în '${BACKUP_DIR}'."
-        echo "Se așteaptă subfoldere AAAALLZZ-HHMMSS/ cu app-*.tar.gz"
+        bad 'No backup in %s.' "$BACKUP_DIR"
+        item 'Expected: subfolders YYYYMMDD-HHMMSS/ with app-*.tar.gz'
         exit 1
     fi
 
-    echo "Backup-uri disponibile:"
+    say 'The backups:'
     for i in "${!TIMESTAMPS[@]}"; do
         ts="${TIMESTAMPS[$i]}"
         size=$(du -ch "${BACKUP_DIR}/${ts}/app-${ts}.tar.gz" "${BACKUP_DIR}/${ts}/db-${ts}.tar.gz" 2>/dev/null \
@@ -141,14 +139,14 @@ if [ -z "$TIMESTAMP" ]; then
         printf "  %2d) %s  (%s)%s\n" "$((i + 1))" "$ts" "${size:-?}" "${ver:+  ECC $ver}"
     done
 
-    read -r -p "Alegeți backup-ul de restaurat [1-${#TIMESTAMPS[@]}, implicit 1]: " choice || choice=""
+    printf -v now '%(%H:%M:%S)T' -1
+    read -r -p "${C_DIM}[$now]${C_RST} $(t 'Choose the backup to restore [1-%d, default 1]:' "${#TIMESTAMPS[@]}") " choice || choice=""
     choice="${choice:-1}"
     if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "${#TIMESTAMPS[@]}" ]; then
-        echo "EROARE: alegere greșită: '${choice}'."
-        exit 1
+        die 'Wrong choice: %s' "$choice"
     fi
     TIMESTAMP="${TIMESTAMPS[$((choice - 1))]}"
-    echo "Backup ales: ${TIMESTAMP}"
+    info 'Chosen backup: %s' "$TIMESTAMP"
 fi
 
 # Each run's archives live together in their own timestamped subfolder, e.g.
@@ -156,27 +154,23 @@ fi
 RUN_DIR="${BACKUP_DIR}/${TIMESTAMP}"
 CONFIG_DIR="${RUN_DIR}/config"
 
-if [ ! -d "$RUN_DIR" ]; then
-    echo "EROARE: backup-ul nu există: ${RUN_DIR}"
-    exit 1
-fi
+[ -d "$RUN_DIR" ] || die 'The backup does not exist: %s' "$RUN_DIR"
 
 # Resolve to an absolute path so docker -v works whether BACKUP_DIR was given
 # as a relative or an absolute path.
 RUN_DIR_ABS=$(cd "$RUN_DIR" && pwd)
 
 # --- Choose what to restore (every item defaults to NO) ---------------------
-echo
-echo "Alegeți ce restaurați din backup-ul ${TIMESTAMP} (implicit NU pentru fiecare):"
+say 'Choose what to restore from the backup %s (the default is NO for each):' "$TIMESTAMP"
 
 RESTORE_VOLS=()
 for vol in "${VOLUMES[@]}"; do
     archive="${RUN_DIR}/${vol}-${TIMESTAMP}.tar.gz"
     if [ ! -f "$archive" ]; then
-        echo "  - volumul '${vol}': nu are arhivă în acest backup, îl sar"
+        info 'The volume %s: no archive in this backup, skipped.' "$vol"
         continue
     fi
-    if confirm_no "  Restaurez volumul '${vol}'? ÎNLOCUIEȘTE toate datele din ${PROJECT}_${vol}"; then
+    if ask_no 'Restore the volume %s? It REPLACES all the data in %s' "$vol" "${PROJECT}_${vol}"; then
         RESTORE_VOLS+=("$vol")
     fi
 done
@@ -184,19 +178,19 @@ done
 RESTORE_COMPOSE=0
 RESTORE_ENV=0
 RESTORE_DOCKER=0
-if [ -f "${CONFIG_DIR}/docker-compose.yml" ] && confirm_no "  Restaurez docker-compose.yml? Îl suprascrie pe ./docker-compose.yml"; then
+if [ -f "${CONFIG_DIR}/docker-compose.yml" ] && ask_no 'Restore docker-compose.yml? It overwrites ./docker-compose.yml'; then
     RESTORE_COMPOSE=1
 fi
-if [ -f "${CONFIG_DIR}/.env" ] && confirm_no "  Restaurez .env? Îl suprascrie pe ./.env"; then
+if [ -f "${CONFIG_DIR}/.env" ] && ask_no 'Restore .env? It overwrites ./.env'; then
     RESTORE_ENV=1
 fi
-if [ -d "${CONFIG_DIR}/docker" ] && confirm_no "  Restaurez fișierele din docker/? Suprascrie ./docker"; then
+if [ -d "${CONFIG_DIR}/docker" ] && ask_no 'Restore the files in docker/? It overwrites ./docker'; then
     RESTORE_DOCKER=1
 fi
 
 nvols=${#RESTORE_VOLS[@]}
 if [ "$nvols" -eq 0 ] && [ "$RESTORE_COMPOSE" -eq 0 ] && [ "$RESTORE_ENV" -eq 0 ] && [ "$RESTORE_DOCKER" -eq 0 ]; then
-    echo "Nu ați ales nimic de restaurat. Nu am schimbat nimic."
+    info 'Nothing chosen to restore. Nothing changed.'
     exit 0
 fi
 
@@ -205,17 +199,15 @@ fi
 # still untouched -- otherwise we would wipe the volume and then fail to
 # extract, losing the data entirely.
 if [ "$nvols" -gt 0 ]; then
-    echo "Verific arhivele alese..."
     for vol in "${RESTORE_VOLS[@]}"; do
         archive="${RUN_DIR}/${vol}-${TIMESTAMP}.tar.gz"
         # gzip -t checks the gzip CRC; tar tz then verifies the tar stream is
         # fully readable. Run both inside the same alpine image we restore with.
-        if ! archive_ok "$RUN_DIR_ABS" "${vol}-${TIMESTAMP}.tar.gz"; then
-            echo "EROARE: arhiva este coruptă sau nu poate fi citită: ${archive}"
-            echo "Restaurarea se oprește; nu am schimbat nimic."
+        if ! spin_run 'Checking %s (gzip and tar)...' "$archive" -- archive_ok "$RUN_DIR_ABS" "${vol}-${TIMESTAMP}.tar.gz"; then
+            bad 'The archive is corrupt or cannot be read: %s' "$archive"
+            info 'The restore stops; nothing was changed.'
             exit 1
         fi
-        echo "  OK: ${archive}"
     done
 
     # A database written by a newer ECC cannot be read by an older one: compare
@@ -225,31 +217,26 @@ if [ "$nvols" -gt 0 ]; then
     if [ -n "$bver" ] && [ -n "$cver" ] && [ "$bver" != "$cver" ]; then
         newest=$(printf '%s\n%s\n' "$bver" "$cver" | sort -V | tail -1)
         if [ "$newest" = "$bver" ]; then
-            echo
-            echo "ATENȚIE: backup-ul a fost făcut de ECC ${bver}, mai nou decât ECC ${cver}, pe care"
-            echo "         l-ar porni acest folder. Un ECC mai vechi nu poate lucra cu o bază de date"
-            echo "         mai nouă. Aduceți întâi ECC la ${bver} sau mai nou (sudo ./bin/update.sh apply),"
-            echo "         apoi restaurați."
-            if ! confirm_no "Restaurez totuși?"; then
-                echo "Oprit; nu am schimbat nimic."
+            warn 'The backup was made by ECC %s, newer than ECC %s, which this folder would start. An older ECC cannot work with a newer database. Bring ECC to %s or newer first (sudo ./bin/update.sh apply), then restore.' "$bver" "$cver" "$bver"
+            if ! ask_no 'Restore anyway?'; then
+                info 'Stopped; nothing was changed.'
                 exit 1
             fi
         else
-            echo "Notă: backup-ul a fost făcut de ECC ${bver}; la pornire core-prepare îl migrează la ${cver}."
+            info 'Note: the backup was made by ECC %s; at the start core-prepare migrates it to %s.' "$bver" "$cver"
         fi
     fi
 fi
 
 DO_SAFETY=1
-echo
-if ! ask_yes "Fac întâi un backup al stării de ACUM (ca să puteți reveni)?"; then
+if ! ask_yes 'First a backup of the state of NOW (so you can go back)?'; then
     DO_SAFETY=0
-    echo "Fără backup înainte de restaurare."
+    info 'No backup before the restore.'
 fi
 
 START_AFTER=1
 if [ "$nvols" -gt 0 ] && ! ecc_any_running; then
-    if ! ask_yes "ECC nu rulează acum. Îl pornesc după restaurare?"; then
+    if ! ask_yes 'ECC does not run now. Start it after the restore?'; then
         START_AFTER=0
     fi
 fi
@@ -265,55 +252,50 @@ DONE=0
 
 on_exit() {
     [ "$DONE" = 1 ] && return
+    _ui_spin_kill
     if [ "$VOLUMES_DONE" = 1 ]; then
-        echo
-        echo "EROARE: volumele au fost restaurate, dar ECC nu a pornit curat sau nu a trecut"
-        echo "        verificările. Rămâne oprit sau în mentenanță, ca să nu primească cereri."
-        echo "        Diagnostic: sudo ./bin/diag.sh"
+        bad 'The volumes are restored, but ECC did not start cleanly or did not pass the checks. It stays stopped or in maintenance, so it takes no requests.'
+        item 'Diagnosis: sudo ./bin/diag.sh'
         if [ -n "$SAFETY_TS" ]; then
-            echo "        Starea de dinainte de restaurare este în backup-ul ${SAFETY_TS}:"
-            echo "        sudo ./bin/restore.sh -d '${BACKUP_DIR}' ${SAFETY_TS}"
+            item 'The state before the restore is in the backup %s:' "$SAFETY_TS"
+            item '%s' "sudo ./bin/restore.sh -d '${BACKUP_DIR}' ${SAFETY_TS}"
         fi
-        ecc_log "restore ${TIMESTAMP}: volume restaurate, pornirea a EȘUAT${SAFETY_TS:+ (starea de dinainte: backup ${SAFETY_TS})}"
+        ecc_log "restore ${TIMESTAMP}: volumes restored, the start FAILED${SAFETY_TS:+ (the state before: backup ${SAFETY_TS})}"
     elif [ "$RESTORE_STARTED" = 1 ]; then
-        echo
-        echo "EROARE: restaurarea nu s-a terminat. ECC rămâne OPRIT: o bază de date restaurată"
-        echo "        pe jumătate nu trebuie să primească cereri."
+        bad 'The restore did not finish. ECC stays STOPPED: a database restored halfway must take no requests.'
         if [ -n "$SAFETY_TS" ]; then
-            echo "        Starea de dinainte este în backup-ul ${SAFETY_TS}:"
-            echo "        sudo ./bin/restore.sh -d '${BACKUP_DIR}' ${SAFETY_TS}"
+            item 'The state before is in the backup %s:' "$SAFETY_TS"
+            item '%s' "sudo ./bin/restore.sh -d '${BACKUP_DIR}' ${SAFETY_TS}"
         fi
-        echo "        Diagnostic: sudo ./bin/diag.sh"
-        ecc_log "restore ${TIMESTAMP}: EȘUAT în timpul restaurării${SAFETY_TS:+ (starea de dinainte: backup ${SAFETY_TS})}"
+        item 'Diagnosis: sudo ./bin/diag.sh'
+        ecc_log "restore ${TIMESTAMP}: FAILED during the restore${SAFETY_TS:+ (the state before: backup ${SAFETY_TS})}"
     elif [ "$STOPPED" = 1 ]; then
-        echo "A apărut o eroare înainte să înlocuiesc vreo dată; pornesc ECC din nou..."
+        warn 'An error before any data was replaced; starting ECC again...'
         if stack_start_in_maintenance start && maint_finish; then
-            echo "ECC rulează din nou, neschimbat."
+            ok 'ECC runs again, unchanged.'
         else
-            echo "ATENȚIE: ECC nu a pornit curat. Verificați cu: sudo ./bin/diag.sh"
+            bad 'ECC did not start cleanly. Check it with: sudo ./bin/diag.sh'
         fi
-        ecc_log "restore ${TIMESTAMP}: EȘUAT înainte de orice schimbare; ECC pornit din nou"
+        ecc_log "restore ${TIMESTAMP}: FAILED before any change; ECC started again"
     elif [ "$MAINT_SET" = 1 ]; then
-        maint_off || echo "ATENȚIE: ECC a rămas în mentenanță. Ieșire: sudo ./bin/update.sh maintenance off"
-        ecc_log "restore ${TIMESTAMP}: EȘUAT înainte de orice schimbare"
+        maint_off || bad 'ECC stayed in maintenance. To end it: sudo ./bin/update.sh maintenance off'
+        ecc_log "restore ${TIMESTAMP}: FAILED before any change"
     fi
 }
 trap on_exit EXIT
 
 if [ "$nvols" -gt 0 ] && ecc_any_running; then
-    echo
-    echo "ECC intră în mentenanță (fără cereri noi; serviciile de fundal termină ce au în lucru)..."
     if maint_on; then
         MAINT_SET=1
         maint_wait_quiet "${ECC_QUIET_TIMEOUT:-180}" ||
-            echo "  Continui: la oprire fiecare serviciu mai are 60 s să termine."
+            info 'Going on: at the stop each service still has 60 s to finish.'
     else
-        echo "ATENȚIE: nu am putut pune ECC în mentenanță; îl opresc direct."
+        warn 'Could not put ECC into maintenance; stopping it directly.'
     fi
 fi
 
 if [ "$DO_SAFETY" = 1 ]; then
-    echo "Backup înainte de restaurare..."
+    say 'A backup before the restore...'
     # Its own folder, never the one being restored: one second later if needed.
     SAFETY_TS=$(date +%Y%m%d-%H%M%S)
     while [ -e "${BACKUP_DIR}/${SAFETY_TS}" ]; do
@@ -324,14 +306,14 @@ if [ "$DO_SAFETY" = 1 ]; then
     # With volumes to restore, the stack stays stopped and in maintenance after
     # the safety backup: nothing is written between the two.
     [ "$nvols" -gt 0 ] && safety_args+=(--leave-stopped)
-    if ECC_BACKUP_TIMESTAMP="$SAFETY_TS" "$(dirname "${BASH_SOURCE[0]}")/backup.sh" "${safety_args[@]}"; then
-        echo "Backup-ul de dinainte de restaurare este gata: ${SAFETY_TS}"
+    if ECC_BACKUP_TIMESTAMP="$SAFETY_TS" "$CURRENT_SCRIPT_PATH/backup.sh" "${safety_args[@]}"; then
+        ok 'The backup before the restore is ready: %s' "$SAFETY_TS"
         [ "$nvols" -gt 0 ] && STOPPED=1
     else
-        echo "ATENȚIE: backup-ul de dinainte de restaurare nu s-a terminat curat."
+        warn 'The backup before the restore did not end cleanly.'
         SAFETY_TS=""
-        if ! confirm_no "Continui restaurarea fără el?"; then
-            echo "Oprit."
+        if ! ask_no 'Go on with the restore without it?'; then
+            info 'Stopped.'
             exit 1
         fi
         # After its failure backup.sh started the stack again and ended the
@@ -346,37 +328,37 @@ fi
 # --- Restore volumes first (uses the CURRENT compose file/project) -----------
 if [ "$nvols" -gt 0 ]; then
     if [ "$STOPPED" = 0 ]; then
-        echo "Opresc ECC pentru o restaurare consistentă..."
+        say 'Stopping ECC, so the restore is consistent...'
         STOPPED=1
         if ! stack_stop; then
-            echo "EROARE: unele containere rulează încă după oprire."
-            echo "Opresc restaurarea, ca să nu stric volumele."
+            bad 'The restore stops here, so the volumes are not damaged.'
             exit 1
         fi
+    else
+        ok 'Every container is stopped (by the backup before the restore).'
     fi
-    echo "Toate containerele sunt oprite."
 
     RESTORE_STARTED=1
     for vol in "${RESTORE_VOLS[@]}"; do
         archive="${vol}-${TIMESTAMP}.tar.gz"
-        echo "Restaurez volumul ${PROJECT}_${vol} <- ${RUN_DIR}/${archive}"
         # Wipe the current contents of the volume, then extract the archive.
-        volume_restore "$vol" "$RUN_DIR_ABS" "$archive"
+        spin_run 'Restoring the volume %s <- %s...' "${PROJECT}_${vol}" "${RUN_DIR}/${archive}" -- \
+            volume_restore "$vol" "$RUN_DIR_ABS" "$archive"
     done
     VOLUMES_DONE=1
-    echo "Volumele sunt restaurate."
+    ok 'The volumes are restored.'
 
     if [ "$START_AFTER" = 1 ]; then
-        echo "Pornesc ECC (în mentenanță până trec verificările)..."
+        say 'Starting ECC (in maintenance until the checks pass)...'
         stack_start_in_maintenance start || exit 1
         if [ "$WAS_MAINT" = on ]; then
-            echo "ECC era în mentenanță înainte de restaurare; rămâne în mentenanță."
-            echo "Ieșire: sudo ./bin/update.sh maintenance off"
+            info 'ECC was in maintenance before the restore; it stays in maintenance.'
+            item 'To end it: sudo ./bin/update.sh maintenance off'
         else
             maint_finish || exit 1
         fi
     else
-        echo "ECC rămâne oprit, cum ați ales. Porniți-l cu: ./bin/start.sh"
+        info 'ECC stays stopped, as you chose. Start it with: ./bin/start.sh'
     fi
     VOLUMES_DONE=0
     RESTORE_STARTED=0
@@ -388,27 +370,24 @@ fi
 if [ "$RESTORE_COMPOSE" -eq 1 ]; then
     save_aside docker-compose.yml
     cp "${CONFIG_DIR}/docker-compose.yml" docker-compose.yml
-    echo "docker-compose.yml restaurat"
+    ok '%s restored.' docker-compose.yml
 fi
 if [ "$RESTORE_ENV" -eq 1 ]; then
     save_aside .env
     cp "${CONFIG_DIR}/.env" .env
-    echo ".env restaurat"
+    ok '%s restored.' .env
 fi
 if [ "$RESTORE_DOCKER" -eq 1 ]; then
     save_aside docker
     rm -rf docker
     cp -a "${CONFIG_DIR}/docker" docker
-    echo "docker/ restaurat"
+    ok '%s restored.' docker/
 fi
 
 if [ "$RESTORE_COMPOSE" -eq 1 ] || [ "$RESTORE_ENV" -eq 1 ] || [ "$RESTORE_DOCKER" -eq 1 ]; then
-    echo
-    echo "NOTĂ: fișierele de configurare sunt restaurate, dar containerele care rulează"
-    echo "folosesc încă configurația de dinainte. Aplicați-o în siguranță (backup,"
-    echo "mentenanță, verificări, rollback) cu:"
-    echo "    sudo ./bin/update.sh apply"
-    echo "(poate recrea containerele cu versiunile imaginilor din configurația restaurată)."
+    info 'NOTE: the configuration files are restored, but the running containers still use the configuration from before. Apply it safely (backup, maintenance, checks, rollback) with:'
+    item '%s' 'sudo ./bin/update.sh apply'
+    item '(it may recreate the containers with the image versions of the restored configuration).'
 fi
 
 DONE=1
@@ -416,5 +395,5 @@ items="${RESTORE_VOLS[*]}"
 [ "$RESTORE_COMPOSE" -eq 1 ] && items+=" docker-compose.yml"
 [ "$RESTORE_ENV" -eq 1 ] && items+=" .env"
 [ "$RESTORE_DOCKER" -eq 1 ] && items+=" docker/"
-ecc_log "restore ${TIMESTAMP}: OK (${items# })${SAFETY_TS:+, starea de dinainte: backup ${SAFETY_TS}}"
-echo "Gata. Backup-ul ${TIMESTAMP} este restaurat."
+ecc_log "restore ${TIMESTAMP}: OK (${items# })${SAFETY_TS:+, the state before: backup ${SAFETY_TS}}"
+ok 'Done in %s. The backup %s is restored.' "$(ui_elapsed)" "$TIMESTAMP"

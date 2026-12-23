@@ -15,7 +15,9 @@
 # ECC; the only file it writes is the report, with `report`.
 #
 # Unlike the other scripts it does not use _common.sh: it has to work when the stack is broken
-# (no .env, no jq, a compose file that does not parse).
+# (no .env, no jq, a compose file that does not parse). Its own lines come from _ui.sh (the chosen
+# language, the local time) and go to stderr, so ecc-diag's output (--json) stays clean on stdout;
+# ecc-diag gets the language in ECC_LANG.
 #
 # Optional environment: ECC_DIAG_IMAGE pins an image (for example
 # reg.efiscal.cloud/efiscal/md/sp:diag-0.1.0); ECC_DIAG_DIR installs somewhere else than
@@ -24,6 +26,8 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." &>/dev/null && pwd)
+# shellcheck source=_ui.sh
+source "$ROOT/bin/_ui.sh"
 BIN_DIR="${ECC_DIAG_DIR:-/usr/local/bin}"
 BIN="$BIN_DIR/ecc-diag"
 PULL_TIMEOUT=180
@@ -38,44 +42,56 @@ REGISTRY=${REGISTRY:-reg.efiscal.cloud}
 IMAGE="${ECC_DIAG_IMAGE:-$REGISTRY/efiscal/md/sp:diag}"
 
 usage() {
-    cat <<EOF
-Utilizare: sudo ./bin/diag.sh [check|watch|report] [opțiuni]
+    ui_help diag <<'EOF'
+Usage: sudo ./bin/diag.sh [check|watch|report] [options]
 
-Diagnostic pentru acest ECC: de ce core-prepare stă pe «Waiting» sau repornește întruna,
-de ce serviciile rămân «Created». Descarcă instrumentul ecc-diag din registry-ul din .env
-(${REGISTRY}), îl instalează ca ${BIN} și îl rulează pe acest server.
-Instrumentul doar citește: nu pornește, nu oprește și nu modifică nimic din ECC.
+Diagnosis of this ECC: why core-prepare stays on «Waiting» or keeps restarting, why
+the services stay «Created». It downloads the tool ecc-diag from the registry in .env
+(REGISTRY_DOMAIN), installs it as /usr/local/bin/ecc-diag and runs it on this server.
+The tool only reads: it does not start, stop or change anything of ECC.
 
-  sudo ./bin/diag.sh             verificarea și verdictul (câteva secunde)
-  sudo ./bin/diag.sh watch       urmărește pornirea live, până la final (Ctrl+C oprește doar urmărirea)
-  sudo ./bin/diag.sh report      verificarea, plus loguri și metrici, într-un fișier pentru suport
-  ./bin/diag.sh help             acest text (nu descarcă și nu modifică nimic)
+  sudo ./bin/diag.sh             the check and its verdict (a few seconds)
+  sudo ./bin/diag.sh watch       follows the start live, to the end (Ctrl+C stops only the
+                                 watching)
+  sudo ./bin/diag.sh report      the check, plus logs and metrics, in a file for support
+  ./bin/diag.sh help             this text (downloads and changes nothing)
 
-Opțiuni:
-  --no-pull      nu descarcă nimic; rulează ecc-diag deja instalat
-  celelalte merg la ecc-diag: --offline, --json, -o FIȘIER, -p PROIECT, -v ...
+Options:
+  --no-pull      downloads nothing; runs the ecc-diag already installed
+  --lang xx      language of the messages: en, ro, ru, uk (the saved one: ./bin/lang.sh)
+  the others go to ecc-diag: --offline, --json, -o FILE, -p PROJECT, -v ...
 
-Tot ce afișează diagnosticul se salvează și într-un fișier, de deschis și copiat după nevoie:
-  /tmp/ecc-diag-<server>-<data-ora>.log   (calea apare la final; ECC_DIAG_LOG=0 nu îl scrie)
+Everything the diagnosis shows is also saved in a file, to open and copy as needed:
+  /tmp/ecc-diag-<server>-<date-time>.log   (the path is shown at the end; ECC_DIAG_LOG=0
+  leaves the file out)
 
-Raportul și fișierul nu conțin parole; trimiteți-le la support@fiscalpartner.md.
-Coduri de ieșire: 0 totul în regulă, 1 atenționări, 2 probleme, 3 Docker sau ECC-ul nu a fost
-găsit (sau ecc-diag nu a putut fi descărcat), 64 argumente greșite.
+The report and the file hold no passwords; send them to support@fiscalpartner.md.
+Exit codes: 0 all good, 1 warnings, 2 problems, 3 Docker or the ECC was not found (or
+ecc-diag could not be downloaded), 64 wrong arguments.
 EOF
 }
-
-say() { printf 'diag.sh: %s\n' "$*" >&2; }
 
 want_help=0
 no_pull=0
 args=()
+skip=0
 for a in "$@"; do
+    # --lang was read by _ui.sh; ecc-diag gets the language in ECC_LANG, not as an argument.
+    if [ "$skip" = 1 ]; then
+        skip=0
+        continue
+    fi
     case "$a" in
         help | -h | --help) want_help=1 ;;
         --no-pull)
             no_pull=1
             continue
             ;;
+        --lang)
+            skip=1
+            continue
+            ;;
+        --lang=*) continue ;;
     esac
     args+=("$a")
 done
@@ -95,13 +111,13 @@ if [ "${#args[@]}" -eq 0 ]; then
 fi
 
 if ! command -v docker >/dev/null 2>&1; then
-    say "EROARE: comanda docker nu există pe acest server."
-    exit 3
+    die_code 3 'The docker command does not exist on this server.'
 fi
 
 CID=""
 TMP=""
 cleanup() {
+    _ui_spin_kill >&2
     if [ -n "$CID" ]; then docker rm -f "$CID" >/dev/null 2>&1 || true; fi
     if [ -n "$TMP" ]; then rm -f "$TMP"; fi
     CID=""
@@ -113,32 +129,33 @@ trap 'exit 143' TERM
 
 # Pulls the image and replaces $BIN with its /ecc-diag, through a file in the same folder and a
 # rename, so a copy that runs meanwhile (watch) is never overwritten. Changes nothing when a step
-# fails.
+# fails. Its lines go to stderr.
 update_tool() {
     local out
     if ! mkdir -p "$BIN_DIR" 2>/dev/null || [ ! -w "$BIN_DIR" ]; then
-        say "EROARE: nu pot scrie în ${BIN_DIR}. Rulați cu sudo: sudo ./bin/diag.sh"
+        bad 'Cannot write in %s. Run it with sudo: %s' "$BIN_DIR" 'sudo ./bin/diag.sh'
         return 1
     fi
-    say "descarc ecc-diag: ${IMAGE}"
-    if ! out=$(timeout "$PULL_TIMEOUT" docker pull "$IMAGE" 2>&1); then
-        say "EROARE: descărcarea nu a reușit (registry-ul nu răspunde sau Docker nu e pornit):"
-        printf '%s\n' "$out" | tail -n 5 >&2
-        say "Verificați că serverul ajunge la ${REGISTRY} (docker pull ${IMAGE})."
+    spin_start 'Pulling ecc-diag: %s...' "$IMAGE"
+    if ! out=$(timeout "$PULL_TIMEOUT" docker pull "$IMAGE" 2>&1 </dev/null); then
+        spin_stop bad 'The pull failed (the registry does not answer or Docker is not running):'
+        printf '%s\n' "$out" | tail -n 5 | indent
+        info 'Check that this server reaches %s (%s).' "$REGISTRY" "docker pull ${IMAGE}"
         return 1
     fi
+    spin_stop ok 'Pulled: %s' "$IMAGE"
     if ! out=$(docker create "$IMAGE" 2>&1); then
-        say "EROARE: nu pot crea containerul din ${IMAGE}: ${out}"
+        bad 'Cannot create the container from %s: %s' "$IMAGE" "$out"
         return 1
     fi
     CID=$out
     if ! TMP=$(mktemp "$BIN_DIR/.ecc-diag.XXXXXX"); then
         TMP=""
-        say "EROARE: nu pot crea un fișier în ${BIN_DIR}."
+        bad 'Cannot create a file in %s.' "$BIN_DIR"
         return 1
     fi
     if ! docker cp "$CID:/ecc-diag" "$TMP" >/dev/null 2>&1; then
-        say "EROARE: nu pot copia /ecc-diag din ${IMAGE}."
+        bad 'Cannot copy /ecc-diag from %s.' "$IMAGE"
         return 1
     fi
     docker rm "$CID" >/dev/null 2>&1 || true
@@ -146,28 +163,27 @@ update_tool() {
     chmod 0755 "$TMP"
     # It must run on this processor before it replaces the copy already installed.
     if ! "$TMP" version >/dev/null 2>&1; then
-        say "EROARE: ecc-diag descărcat nu rulează pe acest server (procesor $(uname -m))."
+        bad 'The ecc-diag pulled does not run on this server (processor %s).' "$(uname -m)"
         return 1
     fi
     if ! mv -f "$TMP" "$BIN"; then
-        say "EROARE: nu pot înlocui ${BIN}."
+        bad 'Cannot replace %s.' "$BIN"
         return 1
     fi
     TMP=""
-    say "instalat: ${BIN} ($("$BIN" version 2>/dev/null))"
+    ok 'Installed: %s (%s)' "$BIN" "$("$BIN" version 2>/dev/null)"
 }
 
 if [ "$no_pull" = 1 ]; then
     if [ ! -x "$BIN" ]; then
-        say "EROARE: ${BIN} nu este instalat încă; rulați fără --no-pull."
-        exit 3
+        die_code 3 '%s is not installed yet; run it without --no-pull.' "$BIN"
     fi
-elif ! update_tool; then
+elif ! update_tool >&2; then
     cleanup
     if [ ! -x "$BIN" ]; then
         exit 3
     fi
-    say "ATENȚIE: rulez ecc-diag deja instalat ($("$BIN" version 2>/dev/null || echo "$BIN"))."
+    warn 'Running the ecc-diag already installed (%s).' "$("$BIN" version 2>/dev/null || echo "$BIN")" >&2
 fi
 
 cleanup
@@ -195,8 +211,9 @@ if [ -t 1 ] && [ "$json" = 0 ] && command -v script >/dev/null 2>&1; then
     SHELL=/bin/bash script -q -e -c "$(printf '%q ' "$BIN" "${args[@]}")" "$LOG.raw"
     rc=$?
     # Without the colour codes, the terminal's \r and NUL, and the lines `script` adds itself.
-    # (the terminal echoes a NUL as the two characters ^@ at the start of a line)
-    sed -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' -e 's/\r$//' -e 's/^\^@//' -e '/^Script \(started\|done\) on /d' \
+    # (the terminal echoes a NUL as the two characters ^@ at the start of a line). A line drawn
+    # again in place (\r, a live line) keeps only its last drawing.
+    sed -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' -e 's/\r$//' -e 's/.*\r//' -e 's/^\^@//' -e '/^Script \(started\|done\) on /d' \
         "$LOG.raw" 2>/dev/null | tr -d '\000' >"$LOG"
     rm -f "$LOG.raw"
 elif [ "$json" = 1 ]; then
@@ -209,7 +226,7 @@ fi
 set -e
 trap - INT
 if [ -s "$LOG" ]; then
-    say "diagnosticul este salvat și în ${LOG} (de deschis: less ${LOG}; cu sudo dacă e nevoie)"
+    info 'The diagnosis took %s; it is also saved in %s (to open it: %s, with sudo if needed).' "$(ui_elapsed)" "$LOG" "less ${LOG}" >&2
 else
     rm -f "$LOG"
 fi

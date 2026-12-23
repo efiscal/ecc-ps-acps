@@ -1,0 +1,10 @@
+Utilizare: ./bin/restart.sh [-n|--no-check] [--lang xx] [-h|--help]
+
+Oprește ECC cum face ./bin/stop.sh, apoi îl pornește cum face ./bin/start.sh.
+Containerele, volumele și datele rămân.
+
+Opțiuni:
+  -n, --no-check   Trimis lui ./bin/start.sh: fără verificarea și descărcarea
+                   imaginilor.
+  --lang xx        Limba mesajelor: en, ro, ru, uk (cea salvată: ./bin/lang.sh).
+  -h, --help       Acest mesaj.

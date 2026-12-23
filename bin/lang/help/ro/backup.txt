@@ -1,0 +1,16 @@
+Utilizare: sudo ./bin/backup.sh [-d|--dir FOLDER] [--leave-stopped] [--lang xx]
+
+Salvează volumele Docker (app, db) și configurația în arhive tar.gz, într-un subfolder
+cu data și ora. Întâi ECC intră în mentenanță (cererile noi primesc 503, serviciile de
+fundal termină ce au în lucru), apoi este oprit, pentru ca baza de date să fie salvată
+într-o stare consistentă. După arhivare este pornit din nou, verificat și scos din
+mentenanță. Spațiul liber este verificat înainte, iar fiecare arhivă este verificată
+după ce a fost scrisă.
+
+Opțiuni:
+  -d, --dir FOLDER   unde se scrie backup-ul (implicit ./backups sau variabila
+                     BACKUP_DIR); poate fi o cale absolută sau în afara pachetului
+  --leave-stopped    nu pornește ECC după backup (folosită de update.sh și
+                     restore.sh; porniți-l apoi cu ./bin/start.sh)
+  --lang xx          limba mesajelor: en, ro, ru, uk (cea salvată: ./bin/lang.sh)
+  -h, --help         acest mesaj
