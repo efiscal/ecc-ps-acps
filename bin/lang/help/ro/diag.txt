@@ -14,7 +14,10 @@ Instrumentul doar citește: nu pornește, nu oprește și nu modifică nimic din
 Opțiuni:
   --no-pull      nu descarcă nimic; rulează ecc-diag deja instalat
   --lang xx      limba mesajelor: en, ro, ru, uk (cea salvată: ./bin/lang.sh)
-  celelalte merg la ecc-diag: --offline, --json, -o FIȘIER, -p PROIECT, -v ...
+  -p NUME        ECC-ul de verificat, după numele proiectului compose
+                 (implicit ECC-ul din acest folder; README: «Mai multe
+                 ECC-uri pe un server»)
+  celelalte merg la ecc-diag: --offline, --json, -o FIȘIER, -v ...
 
 Tot ce afișează diagnosticul se salvează și într-un fișier, de deschis și copiat după nevoie:
   /tmp/ecc-diag-<server>-<data-ora>.log   (calea apare la final; ECC_DIAG_LOG=0 nu îl scrie)

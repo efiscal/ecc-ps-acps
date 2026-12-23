@@ -486,6 +486,8 @@ m 'Installed: %s (%s)' 'Встановлено: %s (%s)'
 m '%s is not installed yet; run it without --no-pull.' '%s ще не встановлено; запустіть без --no-pull.'
 m 'Running the ecc-diag already installed (%s).' 'Запуск уже встановленого ecc-diag (%s).'
 m 'The diagnosis took %s; it is also saved in %s (to open it: %s, with sudo if needed).' 'Діагностика тривала %s; її також збережено в %s (щоб відкрити: %s, за потреби з sudo).'
+m 'The containers of «%s» were started from another folder: %s' 'Контейнери «%s» запущено з іншої папки: %s'
+m 'For docker, two folders with the same name are one ECC. Another ECC on this server needs its own name: COMPOSE_PROJECT_NAME in its .env (README, «Several ECCs on one server»).' 'Для docker дві папки з однаковою назвою — це один ECC. Іншому ECC на цьому сервері потрібна власна назва: COMPOSE_PROJECT_NAME у його .env (README, «Кілька ECC на одному сервері»).'
 
 # ---- manager.sh (the other messages are diag.sh's, above)
 m 'Pulling ecc-manager: %s...' 'Завантаження ecc-manager: %s...'

@@ -59,7 +59,9 @@ The tool only reads: it does not start, stop or change anything of ECC.
 Options:
   --no-pull      downloads nothing; runs the ecc-diag already installed
   --lang xx      language of the messages: en, ro, ru, uk (the saved one: ./bin/lang.sh)
-  the others go to ecc-diag: --offline, --json, -o FILE, -p PROJECT, -v ...
+  -p NAME        the ECC to check, by its compose project name (by default the
+                 ECC of this folder; README: «Several ECCs on one server»)
+  the others go to ecc-diag: --offline, --json, -o FILE, -v ...
 
 Everything the diagnosis shows is also saved in a file, to open and copy as needed:
   /tmp/ecc-diag-<server>-<date-time>.log   (the path is shown at the end; ECC_DIAG_LOG=0
@@ -189,6 +191,44 @@ fi
 cleanup
 trap - EXIT INT TERM
 printf '\n' >&2
+
+# With several ECCs on one server: the one of this folder. Docker tells them apart by the compose
+# project's name (COMPOSE_PROJECT_NAME in .env, else `name:` in docker-compose.yml), not by their
+# folder, and ecc-diag alone would take the one named ecc-sp. So this folder's project goes to
+# ecc-diag as --project, unless the command line names one, and only when that project has
+# containers: otherwise ecc-diag finds the ECC itself, as before (a compose file that does not
+# parse, a stack started under another name, a docker compose too old to print the name). No jq:
+# the name is the top-level `name:` line of the YAML `docker compose config` prints (the rest of
+# it, the values of .env included, stays in the pipe).
+own_project=1
+for a in "${args[@]}"; do
+    case "$a" in -p | --project | --project=*) own_project=0 ;; esac
+done
+if [ "$own_project" = 1 ]; then
+    PROJECT=$(cd "$ROOT" && timeout 20 docker compose config 2>/dev/null </dev/null | sed -n 's/^name: *//p') || PROJECT=""
+    PROJECT=${PROJECT%%$'\n'*}
+    PROJECT=${PROJECT//[\"\'$'\r']/}
+    FROM=""
+    if [ -n "$PROJECT" ]; then
+        FROM=$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" \
+            --format '{{.ID}}|{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null) || FROM=""
+    fi
+    if [ -n "$FROM" ]; then
+        args+=(--project "$PROJECT")
+        # Two folders with the same name are one ECC for docker: its containers keep the folder
+        # that started them (a folder moved since then shows the same way).
+        HERE=$(cd "$ROOT" && pwd -P)
+        while IFS= read -r row; do
+            d=${row#*|}
+            [ -n "$d" ] || continue
+            if [ "$(readlink -f "$d" 2>/dev/null || printf '%s' "$d")" != "$HERE" ]; then
+                warn 'The containers of «%s» were started from another folder: %s' "$PROJECT" "$d" >&2
+                info 'For docker, two folders with the same name are one ECC. Another ECC on this server needs its own name: COMPOSE_PROJECT_NAME in its .env (README, «Several ECCs on one server»).' >&2
+                break
+            fi
+        done <<<"$FROM"
+    fi
+fi
 
 # The diagnosis also goes to a file in /tmp, to open and copy later (for support, a ticket). With a
 # terminal, `script` keeps the colours on the screen and the file gets the text without them;
