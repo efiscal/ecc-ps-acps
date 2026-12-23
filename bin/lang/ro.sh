@@ -486,6 +486,12 @@ m '%s is not installed yet; run it without --no-pull.' '%s nu este instalat înc
 m 'Running the ecc-diag already installed (%s).' 'Rulez ecc-diag deja instalat (%s).'
 m 'The diagnosis took %s; it is also saved in %s (to open it: %s, with sudo if needed).' 'Diagnosticul a durat %s; este salvat și în %s (de deschis: %s, cu sudo dacă e nevoie).'
 
+# ---- manager.sh (the other messages are diag.sh's, above)
+m 'Pulling ecc-manager: %s...' 'Descarc ecc-manager: %s...'
+m 'Cannot copy /ecc-manager from %s.' 'Nu pot copia /ecc-manager din %s.'
+m 'The ecc-manager pulled does not run on this server (processor %s).' 'ecc-manager descărcat nu rulează pe acest server (procesor %s).'
+m 'Running the ecc-manager already installed (%s).' 'Rulez ecc-manager deja instalat (%s).'
+
 # ---- lang.sh
 m 'Unknown option: %s (see %s)' 'Opțiune necunoscută: %s (vedeți %s)'
 m 'One language only, for example: %s' 'O singură limbă, de exemplu: %s'

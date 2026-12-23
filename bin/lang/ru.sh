@@ -486,6 +486,12 @@ m '%s is not installed yet; run it without --no-pull.' '%s ещё не уста�
 m 'Running the ecc-diag already installed (%s).' 'Запуск уже установленного ecc-diag (%s).'
 m 'The diagnosis took %s; it is also saved in %s (to open it: %s, with sudo if needed).' 'Диагностика заняла %s; результат также сохранён в %s (открыть: %s, при необходимости с sudo).'
 
+# ---- manager.sh (the other messages are diag.sh's, above)
+m 'Pulling ecc-manager: %s...' 'Загрузка ecc-manager: %s...'
+m 'Cannot copy /ecc-manager from %s.' 'Не удаётся скопировать /ecc-manager из %s.'
+m 'The ecc-manager pulled does not run on this server (processor %s).' 'Загруженный ecc-manager не запускается на этом сервере (процессор %s).'
+m 'Running the ecc-manager already installed (%s).' 'Запуск уже установленного ecc-manager (%s).'
+
 # ---- lang.sh
 m 'Unknown option: %s (see %s)' 'Неизвестная опция: %s (см. %s)'
 m 'One language only, for example: %s' 'Только один язык, например: %s'

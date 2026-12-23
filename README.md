@@ -112,6 +112,7 @@ From inside the cloned folder, you can run the following commands:
 | Update ECC (backup, maintenance, rollback)      | `sudo ./bin/update.sh apply` |
 | Update only this package (GitHub)               | `./bin/git-update.sh`   |
 | Diagnosis: why ECC does not start               | `sudo ./bin/diag.sh`    |
+| ECC Manager: the state and these commands in a menu | `sudo ./bin/manager.sh` |
 | Language of the messages (EN, RO, RU, UK)       | `./bin/lang.sh`         |
 | Generate the SHA-256 checksum                   | `./bin/checksum.sh`     |
 
@@ -151,6 +152,21 @@ The language is taken, in this order: from the `--lang` option, from the `ECC_LA
            8. The end of maintenance                     38 s
            Total                                         3 min 06 s
 ```
+
+#### 7.3. ECC Manager: everything on one screen
+
+`sudo ./bin/manager.sh` opens **ECC Manager**, a menu in the terminal: the state of ECC at the top (version, services, API, maintenance, the last backup, free disk space), the commands of the table above on the left, and on the right the services, their logs, the backups and the history of operations.
+
+```sh
+sudo ./bin/manager.sh             # the menu
+sudo ./bin/manager.sh status      # the state once, as text (exit code 0: every service runs)
+./bin/manager.sh help             # the help (downloads and changes nothing)
+```
+
+- The script downloads the `ecc-manager` tool from the registry set in `.env` (`REGISTRY_DOMAIN`) and installs it as `/usr/local/bin/ecc-manager`; each start takes the newest version (`--no-pull` runs the one installed).
+- Keys: `↑ ↓` choose, `Enter` runs or opens, `Tab` moves between the menu and the list, `Esc` goes back, `r` reads the state again, `L` changes the language, `?` shows all the keys, `q` quits.
+- By itself it only reads. Each command runs this package's script in the terminal, with that script's own questions; at the end, `Enter` brings the menu back. The commands that stop or change ECC ask for a confirmation first, and deleting the data asks for the project's name.
+- It speaks the language of the scripts (7.1).
 
 ### 8. Install the licence
 
@@ -354,10 +370,11 @@ A few things worth knowing:
 
 For more details, please read the **official installation manual** that Fiscal Partner sent you.
 
-## Local Docker ports: 127.0.0.1 only (security)
+## Network and ports (security)
 
-`docker compose` publishes this project only on **127.0.0.1**, its own loopback address, so it can run next to
-other projects on the same machine: open https://127.0.0.1:8443. **Never publish a port on 0.0.0.0** (a bare `"8443:443"`
-does that): it opens the service to every network the machine is on, and Docker bypasses the firewall.
-The rule is at the top of `docker-compose.yml`. On macOS, run `sudo ifconfig lo0 alias 127.0.0.1 up` once after
-each boot. After pulling this change, run `docker compose up -d` to move running containers.
+- ECC is reached on port **8443** (HTTPS) of the server: on the server itself at https://127.0.0.1:8443, and from the cash registers (POS) on the network at `https://<server address>:8443`.
+- So that the cash registers can reach it, `docker-compose.yml` publishes the proxy on **every address of the server** (`"8443:443"`), on purpose. ECC publishes no other port.
+- Docker writes its own firewall rules for a published port, so `ufw` and `firewalld` on the server **do not close it**. Keep port 8443 reachable only from the network of the cash registers:
+  - never forward port 8443 from the internet to this server (on the router);
+  - on a server with several networks (a public address, a VPN), publish the port only on its address in the cash registers' network, for example `"192.168.1.10:8443:443"` in `docker-compose.yml`, then run `sudo ./bin/restart.sh`; `./bin/git-update.sh` keeps this local change at the next updates;
+  - a firewall in front of the server (the router) can allow port 8443 only from that network.
